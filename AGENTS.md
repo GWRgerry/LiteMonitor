@@ -30,7 +30,12 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 4 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`。
+- `test/` 下 5 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`。
+- `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈：
+
+```powershell
+dotnet run --project test/电池回归/电池回归.csproj -c Release
+```
 - 单独构建（CI 也会做）：
 
 ```powershell
@@ -65,3 +70,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 最小改动，优先沿用现有 UI/主题/多语言/设置体系。
 - 不引入新依赖，除非有明确理由并在提交说明里写清。
 - 改行为前先读 `src/UI`、`src/System/HardwareServices`、`src/Core/Settings.cs` 相关代码，保持现有配置键兼容。
+- 电池指标（`BAT.*`）优先走 `BatteryService` 里的原生读取器 `BatteryReader`（句柄失效自动重枚举），LHM 传感器只作兜底；改这块时保持 `BatteryDevice` 的两种 `BATTERY_INFORMATION` 布局兼容与插电/放电符号约定。
+- 网页端自定义配置存在 `settings.json` 的 `WebUi` 节（`src/Core/WebUiConfig.cs`），整页模板占位符为 `FAVICON`、`AUTH_REQUIRED`、`WEBUI_JSON`；改内置页 `WebPageContent.IndexHtml` 时不要引入新的双花括号占位符以外的模板语法。
