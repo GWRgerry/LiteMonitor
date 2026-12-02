@@ -1,0 +1,242 @@
+using System;
+using LiteMonitor.src.SystemServices;
+
+internal static class Program
+{
+    private static int _checks;
+    private static int _failures;
+
+    private static int Main()
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+        TestInformationLayout();
+        TestPercent();
+        TestReadings();
+        TestReaderCache();
+        TestReaderRecovery();
+        TestReaderTagChange();
+        TestReaderWatchdog();
+        TestReaderWithoutDevice();
+
+        Console.WriteLine();
+        Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static void TestInformationLayout()
+    {
+        // 本机实测的 36 字节布局：LiON 在 offset 8，Designed@12=48001，Full@16=27911
+        byte[] compact = new byte[36];
+        BitConverter.GetBytes(2147483648u).CopyTo(compact, 0);
+        BitConverter.GetBytes(1u).CopyTo(compact, 4);
+        compact[8] = (byte)'L';
+        compact[9] = (byte)'i';
+        compact[10] = (byte)'O';
+        compact[11] = (byte)'N';
+        BitConverter.GetBytes(48001u).CopyTo(compact, 12);
+        BitConverter.GetBytes(27911u).CopyTo(compact, 16);
+        BitConverter.GetBytes(1387u).CopyTo(compact, 20);
+        BitConverter.GetBytes(2785u).CopyTo(compact, 24);
+
+        BatteryDeviceInfo compactInfo = BatteryDeviceInfo.ParseInformation(compact, compact.Length);
+        Check("紧凑布局：设计容量 48001", compactInfo.DesignedCapacityMWh == 48001, compactInfo.DesignedCapacityMWh.ToString());
+        Check("紧凑布局：满电容量 27911", compactInfo.FullChargedCapacityMWh == 27911, compactInfo.FullChargedCapacityMWh.ToString());
+        Check("紧凑布局：化学类型 LiON", compactInfo.Chemistry == "LiON", compactInfo.Chemistry);
+
+        // 文档布局（带 Reserved）：Chemistry@12，Designed@16，Full@20
+        byte[] standard = new byte[40];
+        standard[12] = (byte)'L';
+        standard[13] = (byte)'i';
+        standard[14] = (byte)'O';
+        standard[15] = (byte)'N';
+        BitConverter.GetBytes(48001u).CopyTo(standard, 16);
+        BitConverter.GetBytes(27911u).CopyTo(standard, 20);
+        BatteryDeviceInfo standardInfo = BatteryDeviceInfo.ParseInformation(standard, standard.Length);
+        Check("标准布局：设计容量 48001", standardInfo.DesignedCapacityMWh == 48001, standardInfo.DesignedCapacityMWh.ToString());
+        Check("标准布局：满电容量 27911", standardInfo.FullChargedCapacityMWh == 27911, standardInfo.FullChargedCapacityMWh.ToString());
+
+        // 缓冲区异常不应抛异常
+        Check("空缓冲区返回默认值", BatteryDeviceInfo.ParseInformation(null, 0).FullChargedCapacityMWh == 0);
+        Check("过短缓冲区返回默认值", BatteryDeviceInfo.ParseInformation(new byte[8], 8).FullChargedCapacityMWh == 0);
+    }
+
+    private static void TestPercent()
+    {
+        Check("电量 23289/27911 ≈ 83.44%", Near(BatteryReader.CalculatePercent(23289, 27911), 83.44f, 0.02f));
+        Check("满电容量为 0 返回 null", BatteryReader.CalculatePercent(1000, 0) == null);
+        Check("容量未知返回 null", BatteryReader.CalculatePercent(BatteryConstants.UnknownCapacity, 27911) == null);
+        Check("超过 100% 裁剪为 100", Near(BatteryReader.CalculatePercent(30000, 27911), 100f, 0.001f));
+        Check("0% 保留", Near(BatteryReader.CalculatePercent(0, 27911), 0f, 0.001f));
+    }
+
+    private static void TestReadings()
+    {
+        var info = new BatteryDeviceInfo(48001, 27911, "LiON");
+
+        var online = BatteryReader.BuildReading(
+            new BatteryDeviceStatus(BatteryConstants.PowerStateOnline, 23289, 11910, 12000), info, 1);
+        Check("插电：功耗为正 12W", online.HasPower && Near(online.PowerWatts, 12f));
+        Check("插电：电压 11.91V", online.HasVoltage && Near(online.VoltageVolts, 11.91f));
+        Check("插电：电流 ≈ 1.008A", online.HasCurrent && Near(online.CurrentAmps, 12f / 11.91f, 0.001f));
+        Check("插电：电量 ≈ 83.44%", online.HasPercent && Near(online.Percent, 83.44f, 0.02f));
+
+        var discharging = BatteryReader.BuildReading(
+            new BatteryDeviceStatus(BatteryConstants.PowerStateDischarging, 20000, 11500, -15000), info, 2);
+        Check("放电：功耗为负 15W", discharging.HasPower && Near(discharging.PowerWatts, -15f));
+        Check("放电：电流为负", discharging.HasCurrent && discharging.CurrentAmps < 0);
+
+        var charging = BatteryReader.BuildReading(
+            new BatteryDeviceStatus(BatteryConstants.PowerStateOnline | BatteryConstants.PowerStateCharging, 20000, 12000, 15000), info, 3);
+        Check("充电：功耗为正 15W", charging.HasPower && Near(charging.PowerWatts, 15f));
+
+        var unknownRate = BatteryReader.BuildReading(
+            new BatteryDeviceStatus(BatteryConstants.PowerStateOnline, 20000, 12000, BatteryConstants.UnknownRate), info, 4);
+        Check("速率未知：不返回功耗", !unknownRate.HasPower && !unknownRate.HasCurrent);
+        Check("速率未知：其余字段仍有效", unknownRate.HasPercent && unknownRate.HasVoltage);
+
+        var unknownVoltage = BatteryReader.BuildReading(
+            new BatteryDeviceStatus(BatteryConstants.PowerStateDischarging, 20000, BatteryConstants.UnknownVoltage, -5000), info, 5);
+        Check("电压未知：不返回电压与电流", !unknownVoltage.HasVoltage && !unknownVoltage.HasCurrent);
+        Check("电压未知：功耗仍有效", unknownVoltage.HasPower && Near(unknownVoltage.PowerWatts, -5f));
+    }
+
+    private static void TestReaderCache()
+    {
+        DateTime now = new(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
+        var transport = new FakeTransport();
+        var reader = new BatteryReader(transport, () => now);
+
+        Check("首次读取成功", reader.TryRead(out BatteryReading first) && first.HasPercent);
+        int statusCalls = transport.StatusCalls;
+        reader.TryRead(out _);
+        Check("缓存期内复用结果", transport.StatusCalls == statusCalls);
+
+        now = now.AddSeconds(1);
+        reader.TryRead(out _);
+        Check("缓存过期后重新读取", transport.StatusCalls == statusCalls + 1);
+    }
+
+    private static void TestReaderRecovery()
+    {
+        DateTime now = new(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
+        var transport = new FakeTransport { FailStatus = true, AutoRecover = true };
+        var reader = new BatteryReader(transport, () => now);
+
+        bool ok = reader.TryRead(out BatteryReading reading);
+        Check("读取失败后自动重开并恢复", ok && reading.HasPercent);
+        Check("恢复过程重开了设备", transport.ResetCalls >= 1);
+    }
+
+    private static void TestReaderTagChange()
+    {
+        DateTime now = new(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
+        var transport = new FakeTransport();
+        var reader = new BatteryReader(transport, () => now);
+
+        reader.TryRead(out _);
+        int infoCalls = transport.InfoCalls;
+
+        transport.Tag = 99;
+        transport.Info = new BatteryDeviceInfo(48001, 30000, "LiON");
+        now = now.AddSeconds(2);
+        bool ok = reader.TryRead(out BatteryReading reading);
+
+        Check("电池 tag 变化后重新读取信息", ok && transport.InfoCalls == infoCalls + 1);
+        Check("tag 变化后使用新满电容量", ok && Near(reading.Percent, 77.63f, 0.02f));
+    }
+
+    private static void TestReaderWatchdog()
+    {
+        DateTime now = new(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
+        var transport = new FakeTransport();
+        var reader = new BatteryReader(transport, () => now);
+
+        reader.TryRead(out _);
+        now = now.AddSeconds(31);
+        reader.TryRead(out _);
+
+        Check("超过 30 秒无成功读取会主动重开设备", transport.ResetCalls == 1, transport.ResetCalls.ToString());
+    }
+
+    private static void TestReaderWithoutDevice()
+    {
+        DateTime now = new(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
+        var transport = new FakeTransport { FailTag = true };
+        var reader = new BatteryReader(transport, () => now);
+
+        Check("无电池设备时返回 false 而不抛异常", !reader.TryRead(out _));
+        Check("无设备时尝试过重开设备", transport.ResetCalls >= 1);
+
+        int tagCalls = transport.TagCalls;
+        reader.TryRead(out _);
+        Check("失败退避期内不重复枚举", transport.TagCalls == tagCalls);
+
+        now = now.AddSeconds(3);
+        reader.TryRead(out _);
+        Check("退避期结束后允许再次尝试", transport.TagCalls > tagCalls);
+    }
+
+    private static void Check(string name, bool ok, string? detail = null)
+    {
+        _checks++;
+        if (ok)
+        {
+            Console.WriteLine("PASS " + name);
+            return;
+        }
+
+        _failures++;
+        Console.WriteLine("FAIL " + name + (string.IsNullOrEmpty(detail) ? "" : " -> " + detail));
+    }
+
+    private static bool Near(float? actual, float expected, float tolerance = 0.01f)
+        => actual.HasValue && Math.Abs(actual.Value - expected) <= tolerance;
+
+    private sealed class FakeTransport : IBatteryTransport
+    {
+        public uint Tag = 23;
+        public BatteryDeviceInfo Info = new(48001, 27911, "LiON");
+        public BatteryDeviceStatus Status = new(BatteryConstants.PowerStateOnline, 23289, 11910, 0);
+        public bool FailTag;
+        public bool FailInfo;
+        public bool FailStatus;
+        public bool AutoRecover;
+        public int TagCalls;
+        public int InfoCalls;
+        public int StatusCalls;
+        public int ResetCalls;
+
+        public bool TryQueryTag(out uint tag)
+        {
+            TagCalls++;
+            tag = Tag;
+            return !FailTag;
+        }
+
+        public bool TryQueryInformation(uint tag, out BatteryDeviceInfo info)
+        {
+            InfoCalls++;
+            info = Info;
+            return !FailInfo;
+        }
+
+        public bool TryQueryStatus(uint tag, out BatteryDeviceStatus status)
+        {
+            StatusCalls++;
+            status = Status;
+            return !FailStatus;
+        }
+
+        public void Reset()
+        {
+            ResetCalls++;
+            if (AutoRecover)
+            {
+                FailTag = false;
+                FailInfo = false;
+                FailStatus = false;
+            }
+        }
+    }
+}
