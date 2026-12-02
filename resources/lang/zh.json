@@ -130,6 +130,8 @@
     "WebServerPasswordTip": "留空即无密码",
     "OpenWeb": "打开网页版",
     "WebServerTip": "⚠️开启网页版后，手机可通过局域网“内网IP:端口”访问，或“IPv6:端口”远程访问",
+    "WebUiTip": "网页端点击右上角 UI 按钮，可自定义颜色、圆角、密度、显示项、自定义 CSS 与整页模板。",
+    "WebUiReset": "恢复网页默认外观",
 
     "Appearance": "外观设置",
     "Theme": "主题",

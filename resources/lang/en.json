@@ -130,6 +130,8 @@
     "WebServerPasswordTip": "Empty for none",
     "OpenWeb": "Open Web",
     "WebServerTip": "⚠️Web enabled. Mobile access via LAN 'IP:Port' or remote 'IPv6:Port'.",
+    "WebUiTip": "On the web page, click the UI button at the top right to customize colors, radius, density, items, CSS and the full-page template.",
+    "WebUiReset": "Reset web appearance",
 
     "Appearance": "Appearance",
     "Theme": "Theme",

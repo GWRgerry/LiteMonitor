@@ -141,7 +141,10 @@ namespace LiteMonitor
         public bool WebServerEnabled { get; set; } = false;
         public int WebServerPort { get; set; } = 5000; // 默认端口
         public string WebServerPassword { get; set; } = ""; // 访问密码
-        
+
+        // 网页端自定义（外观 / 显示项 / 整页模板）；旧配置没有该节点时由 Load() 补默认值
+        public WebUiConfig WebUi { get; set; } = new WebUiConfig();
+
         public ThresholdsSet Thresholds { get; set; } = new ThresholdsSet();
 
         [JsonIgnore] public DateTime LastAlertTime { get; set; } = DateTime.MinValue;
@@ -183,6 +186,12 @@ namespace LiteMonitor
             if (_instance.WebServerPassword == null)
             {
                 _instance.WebServerPassword = "";
+            }
+
+            // 兼容旧配置：WebUi 节点缺失时补默认值，保证网页端始终拿到完整配置
+            if (_instance.WebUi == null)
+            {
+                _instance.WebUi = new WebUiConfig();
             }
 
             return _instance;
