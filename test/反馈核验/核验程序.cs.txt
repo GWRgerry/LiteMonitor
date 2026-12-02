@@ -51,10 +51,11 @@ namespace LiteMonitor
     public class Settings
     {
         public string WebServerPassword { get; set; } = "";
+        public LiteMonitor.src.Core.WebUiConfig WebUi { get; set; } = new();
         public static Settings Load() => new();
+        public void Save() { }
     }
 }
-namespace LiteMonitor.src.Core { }
 namespace LiteMonitor.src.WebServer
 {
     public static class WebPageContent
