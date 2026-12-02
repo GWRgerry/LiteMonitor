@@ -1,0 +1,41 @@
+name: build
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: 还原依赖
+        run: dotnet restore LiteMonitor.sln
+
+      - name: Release 构建
+        run: dotnet build LiteMonitor.sln -c Release --no-restore
+
+      - name: 手工回归工程构建检查
+        shell: pwsh
+        run: |
+          $failed = @()
+          Get-ChildItem test -Recurse -Filter *.csproj | ForEach-Object {
+            Write-Host "== 构建 $($_.FullName) =="
+            dotnet restore $_.FullName | Out-Null
+            dotnet build $_.FullName -c Release --no-restore | Out-Null
+            if ($LASTEXITCODE -ne 0) { $failed += $_.FullName }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Error "以下回归工程构建失败：$($failed -join ', ')"
+            exit 1
+          }

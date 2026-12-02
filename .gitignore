@@ -1,0 +1,29 @@
+# 构建输出
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# IDE
+.vs/
+.vscode/
+.idea/
+
+# 测试与覆盖率
+TestResults/
+*.coverage
+*.trx
+
+# 本机运行时生成
+settings.json
+*.log
+*.tmp
+*.bak
+
+# 发布产物
+publish/
+*.zip
