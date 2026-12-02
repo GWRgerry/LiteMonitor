@@ -36,6 +36,7 @@ namespace LiteMonitor.src.WebServer
             --border: #27272a;
             --text-main: #f4f4f5;
             --text-sub: #71717a;
+            --radius: 16px;
             
             /* 基础三色 */
             --c-0: #10b981; /* Green */
@@ -89,7 +90,7 @@ namespace LiteMonitor.src.WebServer
         .card {
             background: var(--card); 
             border: 1px solid var(--border); /* 始终保持基础边框，不再变色 */
-            border-radius: 16px; padding: 24px;
+            border-radius: var(--radius, 16px); padding: 24px;
             display: flex; flex-direction: column; gap: 20px;
             position: relative; overflow: hidden;
             box-shadow: 0 4px 20px rgba(0,0,0,0.2);
@@ -260,6 +261,40 @@ namespace LiteMonitor.src.WebServer
             }
             .dash-lbl { font-size: 0.75rem; } /* 稍微缩小标签字体 */
         }
+
+        /* --- 自定义面板 --- */
+        #btn-customize { cursor: pointer; }
+        .panel-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 1000; justify-content: flex-end; }
+        .panel-overlay.show { display: flex; }
+        .panel { width: min(460px, 100%); height: 100%; background: var(--card); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+        .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+        .panel-head h3 { margin: 0; font-size: 1.1rem; }
+        .panel-close { background: none; border: none; color: var(--text-sub); font-size: 1.5rem; cursor: pointer; line-height: 1; }
+        .panel-body { padding: 16px 20px 28px; overflow-y: auto; flex: 1; font-size: 0.88rem; }
+        .panel-body h4 { margin: 20px 0 8px; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-sub); }
+        .panel-body h4:first-child { margin-top: 0; }
+        .p-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 9px 0; }
+        .p-row label { color: var(--text-main); }
+        .p-row input[type=color] { width: 44px; height: 26px; border: 1px solid var(--border); background: #000; padding: 0; border-radius: 4px; }
+        .p-row select, .p-row input[type=range] { max-width: 180px; }
+        .p-row select { background: #000; color: var(--text-main); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+        .panel textarea { width: 100%; min-height: 92px; box-sizing: border-box; background: #000; color: var(--text-main); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-family: Consolas, monospace; font-size: 0.78rem; resize: vertical; }
+        .item-list { border: 1px solid var(--border); border-radius: 8px; max-height: 220px; overflow-y: auto; }
+        .item-row { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: 0.8rem; }
+        .item-row:last-child { border-bottom: none; }
+        .item-row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .item-row button { background: #1f1f22; color: var(--text-main); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; font-size: 0.72rem; padding: 1px 6px; }
+        .panel-foot { display: flex; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); }
+        .panel-foot .btn { flex: 1; }
+        .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text-main); border-radius: 6px; padding: 9px 14px; cursor: pointer; }
+        #ui-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--c-0); color: #000; padding: 8px 16px; border-radius: 8px; font-weight: 700; display: none; z-index: 1100; max-width: 80vw; }
+        body[data-density='compact'] .card { padding: 14px; }
+        body[data-density='compact'] .d-row { margin: 2px 0; }
+        body[data-density='compact'] .dash-item { padding: 6px 8px; }
+        body.hide-group-title .card-head { display: none; }
+        @media (max-width: 768px) {
+            .dashboard { grid-template-columns: 1fr !important; }
+        }
     </style>
 </head>
 <body>
@@ -269,6 +304,7 @@ namespace LiteMonitor.src.WebServer
         <div class='sys-info'>
             <div class='tag'><b>IP</b> <span id='sys-ip'>--</span></div>
             <div class='tag'><b>RUNTIME</b> <span id='sys-uptime'>--</span></div>
+            <div id='btn-customize' class='tag' style='cursor:pointer' onclick='openCustomize()' title='自定义网页 / Customize'><b>UI</b> <span>⚙</span></div>
             <div id='btn-auth' class='tag' style='cursor:pointer;display:none' onclick='showAuth()' title='输入密码 / Enter Password'><b>AUTH</b> <span>🔒</span></div>
              <div class='tag'>
                 <div id='status-dot' style='width:8px; height:8px; border-radius:50%; background:var(--text-sub); margin-right:6px;'></div>
@@ -287,6 +323,45 @@ namespace LiteMonitor.src.WebServer
         </div>
     </div>
 
+    <div id='custom-overlay' class='panel-overlay' onclick='if(event.target===this)closeCustomize()'>
+        <div class='panel'>
+            <div class='panel-head'><h3>自定义 / Customize</h3><button class='panel-close' onclick='closeCustomize()'>×</button></div>
+            <div class='panel-body'>
+                <h4>外观 / Appearance</h4>
+                <div class='p-row'><label>主题 / Theme</label><select id='ui-theme'><option value='dark'>深色 / Dark</option><option value='light'>浅色 / Light</option></select></div>
+                <div class='p-row'><label>强调色 / Accent</label><input type='color' id='ui-accent'></div>
+                <div class='p-row'><label>背景 / Background</label><input type='color' id='ui-bg'></div>
+                <div class='p-row'><label>卡片 / Card</label><input type='color' id='ui-card'></div>
+                <div class='p-row'><label>边框 / Border</label><input type='color' id='ui-border'></div>
+                <div class='p-row'><label>正文 / Text</label><input type='color' id='ui-text-main'></div>
+                <div class='p-row'><label>次要文字 / Muted</label><input type='color' id='ui-text-sub'></div>
+                <div class='p-row'><label>圆角 / Radius</label><input type='range' id='ui-radius' min='0' max='24' step='1'></div>
+                <div class='p-row'><label>密度 / Density</label><select id='ui-density'><option value='normal'>标准 / Normal</option><option value='compact'>紧凑 / Compact</option></select></div>
+                <div class='p-row'><label>列数 / Columns</label><select id='ui-columns'><option value='0'>自动 / Auto</option><option value='1'>1</option><option value='2'>2</option><option value='3'>3</option><option value='4'>4</option></select></div>
+                <div class='p-row'><label>字号 / Font scale</label><input type='range' id='ui-font-scale' min='85' max='125' step='5'></div>
+                <div class='p-row'><label>显示组标题 / Group titles</label><input type='checkbox' id='ui-show-group-title'></div>
+
+                <h4>显示项 / Items</h4>
+                <div class='item-list' id='ui-item-list'></div>
+
+                <h4>自定义 CSS / Custom CSS</h4>
+                <textarea id='ui-custom-css' placeholder='.card-head { letter-spacing: 2px; }'></textarea>
+
+                <h4>整页 HTML 模板 / Full-page template</h4>
+                <div class='p-row' style='justify-content:flex-start; gap:8px; flex-wrap:wrap;'>
+                    <button class='btn-ghost' onclick='loadBuiltinTemplate()'>载入内置模板 / Load built-in</button>
+                    <button class='btn-ghost' onclick='clearCustomTemplate()'>清空 / Clear</button>
+                </div>
+                <textarea id='ui-custom-html' placeholder='留空使用内置页面。可用占位符：FAVICON、AUTH_REQUIRED、WEBUI_JSON；数据接口：同源 WebSocket，或 GET /api/snapshot?pwd=...' style='min-height: 150px;'></textarea>
+            </div>
+            <div class='panel-foot'>
+                <button class='btn-ghost' onclick='resetCustomize()'>恢复默认 / Reset</button>
+                <button class='btn' onclick='saveCustomize()'>保存 / Save</button>
+            </div>
+        </div>
+    </div>
+    <div id='ui-toast'></div>
+
     <script>
         let pwd = localStorage.getItem('ws_pwd') || '';
         const AUTH_REQUIRED = {{AUTH_REQUIRED}};
@@ -303,6 +378,261 @@ namespace LiteMonitor.src.WebServer
         let ws = null;
         let reconnectTimer = null;
         
+        // ===== 网页自定义 =====
+        const UI_DEFAULTS = {
+            theme: 'dark', accent: '#10b981', bg: '#09090b', card: '#141417',
+            border: '#27272a', textMain: '#f4f4f5', textSub: '#71717a',
+            radius: 16, density: 'normal', columns: 0, fontScale: 100,
+            showGroupTitle: true, hiddenItems: [], itemOrder: [], customCss: '', customHtml: ''
+        };
+        const LIGHT_PRESET = {
+            accent: '#059669', bg: '#f4f4f5', card: '#ffffff', border: '#d4d4d8',
+            textMain: '#18181b', textSub: '#71717a'
+        };
+        let webui = Object.assign({}, UI_DEFAULTS, {{WEBUI_JSON}} || {});
+        let lastItems = [];
+        let uiDraft = null;
+        let customHtmlLoaded = false;
+
+        function applyWebUi(cfg) {
+            cfg = Object.assign({}, UI_DEFAULTS, cfg || {});
+            const root = document.documentElement;
+            root.style.setProperty('--bg', cfg.bg);
+            root.style.setProperty('--card', cfg.card);
+            root.style.setProperty('--border', cfg.border);
+            root.style.setProperty('--text-main', cfg.textMain);
+            root.style.setProperty('--text-sub', cfg.textSub);
+            root.style.setProperty('--c-0', cfg.accent);
+            root.style.setProperty('--radius', Math.round(cfg.radius) + 'px');
+            document.body.dataset.density = cfg.density === 'compact' ? 'compact' : 'normal';
+            document.body.classList.toggle('hide-group-title', !cfg.showGroupTitle);
+            root.style.fontSize = (16 * (cfg.fontScale / 100)) + 'px';
+
+            let colStyle = document.getElementById('ui-column-style');
+            if (!colStyle) { colStyle = document.createElement('style'); colStyle.id = 'ui-column-style'; document.head.appendChild(colStyle); }
+            const cols = parseInt(cfg.columns, 10) || 0;
+            colStyle.textContent = cols > 0 ? '.dashboard { grid-template-columns: repeat(' + cols + ', minmax(0, 1fr)) !important; }' : '';
+
+            let cssStyle = document.getElementById('custom-css-style');
+            if (!cssStyle) { cssStyle = document.createElement('style'); cssStyle.id = 'custom-css-style'; document.head.appendChild(cssStyle); }
+            cssStyle.textContent = cfg.customCss || '';
+        }
+
+        function uiFilter(items) {
+            const hidden = {};
+            (webui.hiddenItems || []).forEach(k => { hidden[k] = true; });
+            const order = {};
+            (webui.itemOrder || []).forEach((k, i) => { if (order[k] === undefined) order[k] = i; });
+            const rank = k => order[k] === undefined ? 1e6 : order[k];
+            return items.filter(i => !hidden[i.k]).sort((a, b) => a.gid === b.gid ? rank(a.k) - rank(b.k) : 0);
+        }
+
+        function refreshBoard() {
+            for (const k in cards) delete cards[k];
+            board.innerHTML = '';
+            if (lastItems.length) render(lastItems);
+        }
+
+        function toast(msg, isError) {
+            const el = document.getElementById('ui-toast');
+            el.innerText = msg;
+            el.style.background = isError ? 'var(--c-2)' : 'var(--c-0)';
+            el.style.color = isError ? '#fff' : '#000';
+            el.style.display = 'block';
+            clearTimeout(toast._timer);
+            toast._timer = setTimeout(() => { el.style.display = 'none'; }, 2800);
+        }
+
+        async function openCustomize() {
+            uiDraft = Object.assign({}, webui, {
+                hiddenItems: (webui.hiddenItems || []).slice(),
+                itemOrder: (webui.itemOrder || []).slice()
+            });
+            fillCustomForm();
+            document.getElementById('custom-overlay').classList.add('show');
+
+            // 首页不内嵌整页模板（避免占位符回显与体积翻倍），打开面板时再取完整配置。
+            try {
+                const url = '/api/webui' + (pwd ? '?pwd=' + encodeURIComponent(pwd) : '');
+                const res = await fetch(url);
+                const data = await res.json();
+                if (res.ok && data.ok && data.ui) {
+                    webui = Object.assign({}, UI_DEFAULTS, data.ui);
+                    customHtmlLoaded = true;
+                    uiDraft = Object.assign({}, webui, {
+                        hiddenItems: (webui.hiddenItems || []).slice(),
+                        itemOrder: (webui.itemOrder || []).slice()
+                    });
+                    fillCustomForm();
+                }
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        function closeCustomize() {
+            document.getElementById('custom-overlay').classList.remove('show');
+        }
+
+        function fillCustomForm() {
+            const d = uiDraft;
+            document.getElementById('ui-theme').value = d.theme === 'light' ? 'light' : 'dark';
+            document.getElementById('ui-accent').value = d.accent;
+            document.getElementById('ui-bg').value = d.bg;
+            document.getElementById('ui-card').value = d.card;
+            document.getElementById('ui-border').value = d.border;
+            document.getElementById('ui-text-main').value = d.textMain;
+            document.getElementById('ui-text-sub').value = d.textSub;
+            document.getElementById('ui-radius').value = d.radius;
+            document.getElementById('ui-density').value = d.density === 'compact' ? 'compact' : 'normal';
+            document.getElementById('ui-columns').value = String(d.columns);
+            document.getElementById('ui-font-scale').value = d.fontScale;
+            document.getElementById('ui-show-group-title').checked = !!d.showGroupTitle;
+            document.getElementById('ui-custom-css').value = d.customCss || '';
+            document.getElementById('ui-custom-html').value = d.customHtml || '';
+            buildItemList();
+        }
+
+        function buildItemList() {
+            const box = document.getElementById('ui-item-list');
+            box.innerHTML = '';
+            const source = (lastItems || []).slice();
+            const order = {};
+            (uiDraft.itemOrder || []).forEach((k, i) => { if (order[k] === undefined) order[k] = i; });
+            source.sort((a, b) => {
+                const oa = order[a.k] === undefined ? 1e6 : order[a.k];
+                const ob = order[b.k] === undefined ? 1e6 : order[b.k];
+                return (oa - ob) || ((a.gidx || 0) - (b.gidx || 0));
+            });
+            const seen = {};
+            let count = 0;
+            source.forEach(item => {
+                if (seen[item.k]) return;
+                seen[item.k] = true;
+                count++;
+                const row = document.createElement('div');
+                row.className = 'item-row';
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.checked = uiDraft.hiddenItems.indexOf(item.k) < 0;
+                cb.addEventListener('change', () => toggleHidden(item.k, !cb.checked));
+                const nm = document.createElement('span');
+                nm.className = 'nm';
+                nm.innerText = (item.gn ? item.gn + ' / ' : '') + item.n + ' [' + item.k + ']';
+                const up = document.createElement('button');
+                up.innerText = '↑';
+                up.addEventListener('click', () => moveItem(item.k, -1));
+                const down = document.createElement('button');
+                down.innerText = '↓';
+                down.addEventListener('click', () => moveItem(item.k, 1));
+                row.appendChild(cb); row.appendChild(nm); row.appendChild(up); row.appendChild(down);
+                box.appendChild(row);
+            });
+            if (!count) {
+                const empty = document.createElement('div');
+                empty.className = 'item-row';
+                empty.innerText = '暂时没有数据项，连接成功后可用';
+                box.appendChild(empty);
+            }
+        }
+
+        function toggleHidden(key, hidden) {
+            const list = uiDraft.hiddenItems;
+            const idx = list.indexOf(key);
+            if (hidden && idx < 0) list.push(key);
+            if (!hidden && idx >= 0) list.splice(idx, 1);
+        }
+
+        function moveItem(key, delta) {
+            const list = uiDraft.itemOrder.slice();
+            (lastItems || []).forEach(i => { if (list.indexOf(i.k) < 0) list.push(i.k); });
+            const idx = list.indexOf(key);
+            const target = idx + delta;
+            if (idx < 0 || target < 0 || target >= list.length) return;
+            list.splice(idx, 1);
+            list.splice(target, 0, key);
+            uiDraft.itemOrder = list;
+            buildItemList();
+        }
+
+        function collectCustomize() {
+            return Object.assign({}, uiDraft, {
+                theme: document.getElementById('ui-theme').value,
+                accent: document.getElementById('ui-accent').value,
+                bg: document.getElementById('ui-bg').value,
+                card: document.getElementById('ui-card').value,
+                border: document.getElementById('ui-border').value,
+                textMain: document.getElementById('ui-text-main').value,
+                textSub: document.getElementById('ui-text-sub').value,
+                radius: parseInt(document.getElementById('ui-radius').value, 10) || 0,
+                density: document.getElementById('ui-density').value,
+                columns: parseInt(document.getElementById('ui-columns').value, 10) || 0,
+                fontScale: parseInt(document.getElementById('ui-font-scale').value, 10) || 100,
+                showGroupTitle: document.getElementById('ui-show-group-title').checked,
+                customCss: document.getElementById('ui-custom-css').value,
+                customHtml: document.getElementById('ui-custom-html').value
+            });
+        }
+
+        async function saveCustomize() {
+            if (!customHtmlLoaded) {
+                toast('无法读取当前模板，请刷新页面或先输入访问密码', true);
+                return;
+            }
+            const cfg = collectCustomize();
+            const url = '/api/webui' + (pwd ? '?pwd=' + encodeURIComponent(pwd) : '');
+            try {
+                const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.ok) { toast('保存失败：' + (data.error || res.status), true); return; }
+                webui = Object.assign({}, UI_DEFAULTS, data.ui || cfg);
+                applyWebUi(webui);
+                refreshBoard();
+                closeCustomize();
+                toast(cfg.customHtml ? '已保存，刷新页面后使用整页模板' : '已保存 / Saved');
+            } catch (e) {
+                toast('保存失败：' + e.message, true);
+            }
+        }
+
+        function resetCustomize() {
+            customHtmlLoaded = true;
+            uiDraft = Object.assign({}, UI_DEFAULTS, { hiddenItems: [], itemOrder: [] });
+            fillCustomForm();
+            toast('已恢复默认，点击保存后生效');
+        }
+
+        async function loadBuiltinTemplate() {
+            try {
+                const res = await fetch('/api/webui/template');
+                if (!res.ok) { toast('读取内置模板失败', true); return; }
+                document.getElementById('ui-custom-html').value = await res.text();
+                customHtmlLoaded = true;
+                toast('已载入内置模板，可直接编辑');
+            } catch (e) {
+                toast('读取内置模板失败：' + e.message, true);
+            }
+        }
+
+        function clearCustomTemplate() {
+            customHtmlLoaded = true;
+            document.getElementById('ui-custom-html').value = '';
+            toast('已清空模板，保存后恢复内置页面');
+        }
+
+        document.getElementById('ui-theme').addEventListener('change', e => {
+            if (e.target.value !== 'light') return;
+            const p = LIGHT_PRESET;
+            document.getElementById('ui-accent').value = p.accent;
+            document.getElementById('ui-bg').value = p.bg;
+            document.getElementById('ui-card').value = p.card;
+            document.getElementById('ui-border').value = p.border;
+            document.getElementById('ui-text-main').value = p.textMain;
+            document.getElementById('ui-text-sub').value = p.textSub;
+        });
+
+        applyWebUi(webui);
+
         function showAuth() {
             const modal = document.getElementById('auth-modal');
             if (modal.style.display === 'flex') return;
@@ -397,6 +727,8 @@ namespace LiteMonitor.src.WebServer
         }
 
         function render(items) {
+            lastItems = items;
+            items = uiFilter(items);
             const groups = {}; 
             const orderList = [];
 

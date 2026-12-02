@@ -182,6 +182,12 @@ namespace LiteMonitor.src.UI.SettingsPage
                 isChinese ? "内网无法连接？" : "Connection Issue?", 
                 () => ShowFirewallHelp(isChinese));
 
+            // D. Web UI customization
+            group.AddLink(LanguageManager.T("Menu.WebUiTip"), LanguageManager.T("Menu.WebUiReset"), () =>
+            {
+                Config.WebUi = new WebUiConfig();
+            });
+
             AddGroupToPage(group);
         }
 

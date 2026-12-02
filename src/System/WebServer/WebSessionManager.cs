@@ -47,6 +47,7 @@ namespace LiteMonitor.src.WebServer
             {
                 var stream = client.GetStream();
                 stream.WriteTimeout = 5000;
+                stream.ReadTimeout = 5000; // POST 读取请求体时防止半包连接长期占用
 
                 // 1. 读取请求头 (最多 8KB)
                 buffer = ArrayPool<byte>.Shared.Rent(8192);
@@ -67,7 +68,8 @@ namespace LiteMonitor.src.WebServer
                 }
                 else
                 {
-                    HandleHttpRequest(stream, requestStr);
+                    int headerEnd = FindHeaderEnd(buffer, bytesRead);
+                    HandleHttpRequest(stream, requestStr, buffer, bytesRead, headerEnd, client);
                     client.Close(); // HTTP 是短连接
                 }
             }
@@ -148,14 +150,17 @@ namespace LiteMonitor.src.WebServer
             return found;
         }
 
-        private void HandleHttpRequest(NetworkStream stream, string request)
+        private void HandleHttpRequest(NetworkStream stream, string request, byte[] rawBuffer, int rawCount, int headerEnd, TcpClient client)
         {
             string[] lines = request.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
             if (lines.Length == 0) return;
             
-            string path = lines[0].Split(' ').Length > 1 ? lines[0].Split(' ')[1] : "/";
+            string rawTarget = lines[0].Split(' ').Length > 1 ? lines[0].Split(' ')[1] : "/";
+            string path = rawTarget;
+            int queryStart = path.IndexOf('?');
+            if (queryStart >= 0) path = path.Substring(0, queryStart);
             
-            if (path.StartsWith("/api/snapshot"))
+            if (path == "/api/snapshot")
             {
                 if (!CheckAuth(request))
                 {
@@ -169,23 +174,169 @@ namespace LiteMonitor.src.WebServer
                 writer.Flush();
                 SendHttpResponse(stream, 200, "application/json", ms.GetBuffer(), (int)ms.Length);
             }
+            else if (path == "/api/webui")
+            {
+                HandleWebUiRequest(stream, request, lines[0], rawBuffer, rawCount, headerEnd, client);
+            }
+            else if (path == "/api/webui/template")
+            {
+                // 内置模板原文：与首页同级公开（首页本身就能看到完整 HTML），供自定义模板作为编辑起点。
+                byte[] template = Encoding.UTF8.GetBytes(WebPageContent.IndexHtml);
+                SendHttpResponse(stream, 200, "text/plain; charset=utf-8", template, template.Length);
+            }
             else if (path == "/favicon.ico")
             {
                 SendHttpResponse(stream, 404, "text/html", Array.Empty<byte>(), 0);
             }
             else
             {
-                // 默认返回首页
+                // 默认返回首页；整页模板为空时沿用内置页面，占位符在两套模板上都生效
                 string iconBase64 = WebPageContent.GetAppIconBase64();
-                bool authRequired = !string.IsNullOrEmpty(Settings.Load().WebServerPassword);
+                var settings = Settings.Load();
+                bool authRequired = !string.IsNullOrEmpty(settings.WebServerPassword);
+                var ui = settings.WebUi ?? new WebUiConfig();
+                string template = string.IsNullOrWhiteSpace(ui.CustomHtml) ? WebPageContent.IndexHtml : ui.CustomHtml;
+
+                // 注入客户端的配置不包含整页模板：模板自身的占位符会被原样回显进页面，
+                // 也会让首页体积翻倍。面板打开时通过 GET /api/webui 读取完整模板。
+                var uiForClient = ui.DeepClone();
+                uiForClient.CustomHtml = "";
+
+                // 内嵌 JSON 转义 < > &，避免自定义 CSS/HTML 里的内容提前闭合 <script> 或 HTML 注释
+                string uiJson = JsonSerializer.Serialize(uiForClient, WebUiConfig.ApiJsonOptions)
+                    .Replace("<", "\\u003c")
+                    .Replace(">", "\\u003e")
+                    .Replace("&", "\\u0026");
                 
-                string html = WebPageContent.IndexHtml
+                string html = template
                     .Replace("{{FAVICON}}", !string.IsNullOrEmpty(iconBase64) ? $"<link rel='icon' type='image/png' href='data:image/png;base64,{iconBase64}'>" : "")
-                    .Replace("{{AUTH_REQUIRED}}", authRequired.ToString().ToLower());
+                    .Replace("{{AUTH_REQUIRED}}", authRequired.ToString().ToLowerInvariant())
+                    .Replace("{{WEBUI_JSON}}", uiJson);
                 
                 byte[] data = Encoding.UTF8.GetBytes(html);
                 SendHttpResponse(stream, 200, "text/html; charset=utf-8", data, data.Length);
             }
+        }
+
+        /// <summary>
+        /// /api/webui：GET 读取当前配置；POST 校验、规整并保存。
+        /// 有密码时必须带 pwd；未设密码时 POST 只允许本机回环地址，避免局域网设备改配置。
+        /// </summary>
+        private void HandleWebUiRequest(NetworkStream stream, string request, string requestLine, byte[] rawBuffer, int rawCount, int headerEnd, TcpClient client)
+        {
+            if (!requestLine.StartsWith("POST ", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!CheckAuth(request))
+                {
+                    SendJson(stream, 401, new { ok = false, error = "unauthorized" });
+                    return;
+                }
+                var current = (Settings.Load().WebUi ?? new WebUiConfig()).DeepClone();
+                SendJson(stream, 200, new { ok = true, ui = current });
+                return;
+            }
+
+            var cfg = Settings.Load();
+            string password = cfg.WebServerPassword;
+            if (!string.IsNullOrEmpty(password))
+            {
+                if (!CheckAuth(request))
+                {
+                    SendJson(stream, 401, new { ok = false, error = "unauthorized" });
+                    return;
+                }
+            }
+            else if (!IsLoopbackClient(client))
+            {
+                SendJson(stream, 403, new { ok = false, error = "loopback_only" });
+                return;
+            }
+
+            if (!TryGetHeaderValue(request, "Content-Length", out string lengthText) ||
+                !int.TryParse(lengthText, out int contentLength) || contentLength <= 0)
+            {
+                SendJson(stream, 411, new { ok = false, error = "content_length_required" });
+                return;
+            }
+            if (contentLength > WebUiConfig.MaxRequestBodyBytes)
+            {
+                SendJson(stream, 413, new { ok = false, error = "payload_too_large" });
+                return;
+            }
+
+            byte[]? body = ReadRequestBody(stream, rawBuffer, rawCount, headerEnd, contentLength);
+            if (body == null)
+            {
+                SendJson(stream, 400, new { ok = false, error = "incomplete_body" });
+                return;
+            }
+
+            WebUiConfig? incoming;
+            try
+            {
+                incoming = JsonSerializer.Deserialize<WebUiConfig>(body, WebUiConfig.ApiJsonOptions);
+            }
+            catch (JsonException)
+            {
+                SendJson(stream, 400, new { ok = false, error = "invalid_json" });
+                return;
+            }
+            if (incoming == null)
+            {
+                SendJson(stream, 400, new { ok = false, error = "empty_body" });
+                return;
+            }
+            if (!incoming.Normalize(out string normalizeError))
+            {
+                SendJson(stream, 400, new { ok = false, error = normalizeError });
+                return;
+            }
+
+            cfg.WebUi = incoming;
+            cfg.Save();
+            SendJson(stream, 200, new { ok = true, ui = incoming });
+        }
+
+        // 请求体可能一部分已经在请求头缓冲区里，先拷出来再继续读剩余字节。
+        private static byte[]? ReadRequestBody(NetworkStream stream, byte[] rawBuffer, int rawCount, int headerEnd, int contentLength)
+        {
+            byte[] body = new byte[contentLength];
+            int copied = Math.Max(0, Math.Min(contentLength, rawCount - headerEnd));
+            if (copied > 0) Buffer.BlockCopy(rawBuffer, headerEnd, body, 0, copied);
+
+            int offset = copied;
+            try
+            {
+                while (offset < contentLength)
+                {
+                    int read = stream.Read(body, offset, contentLength - offset);
+                    if (read <= 0) return null;
+                    offset += read;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+            return body;
+        }
+
+        private static bool IsLoopbackClient(TcpClient client)
+        {
+            try
+            {
+                if (client.Client.RemoteEndPoint is not System.Net.IPEndPoint endPoint) return false;
+                System.Net.IPAddress address = endPoint.Address;
+                if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+                return System.Net.IPAddress.IsLoopback(address);
+            }
+            catch { return false; }
+        }
+
+        private void SendJson<T>(NetworkStream stream, int code, T payload)
+        {
+            byte[] data = JsonSerializer.SerializeToUtf8Bytes(payload, WebUiConfig.ApiJsonOptions);
+            SendHttpResponse(stream, code, "application/json; charset=utf-8", data, data.Length);
         }
 
         private bool CheckAuth(string requestHeader)
