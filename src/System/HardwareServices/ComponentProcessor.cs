@@ -34,26 +34,31 @@ namespace LiteMonitor.src.SystemServices
         /// <summary>
         /// 获取 CPU 负载 (多核平均)
         /// </summary>
-        public float? GetCpuLoad()
+        // 懒加载每核负载传感器缓存（GetCpuLoad 与 GetCpuCoreLoads 共用同一份采集结果）
+        private void EnsureCpuLoadSensors()
         {
-            if (_cpuLoadSensorsCache == null)
+            if (_cpuLoadSensorsCache != null) return;
+
+            var cpu = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu);
+            if (cpu == null) return;
+
+            _cpuLoadSensorsCache = new List<ISensor>();
+            foreach (var s in cpu.Sensors)
             {
-                var cpu = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu);
-                if (cpu != null)
+                if (s.SensorType != SensorType.Load) continue;
+                if (SensorMap.Has(s.Name, "Core") && SensorMap.Has(s.Name, "#") && 
+                    !SensorMap.Has(s.Name, "Total") && !SensorMap.Has(s.Name, "SOC") && 
+                    !SensorMap.Has(s.Name, "Max") && !SensorMap.Has(s.Name, "Average"))
                 {
-                    _cpuLoadSensorsCache = new List<ISensor>();
-                    foreach (var s in cpu.Sensors)
-                    {
-                        if (s.SensorType != SensorType.Load) continue;
-                        if (SensorMap.Has(s.Name, "Core") && SensorMap.Has(s.Name, "#") && 
-                            !SensorMap.Has(s.Name, "Total") && !SensorMap.Has(s.Name, "SOC") && 
-                            !SensorMap.Has(s.Name, "Max") && !SensorMap.Has(s.Name, "Average"))
-                        {
-                            _cpuLoadSensorsCache.Add(s);
-                        }
-                    }
+                    _cpuLoadSensorsCache.Add(s);
                 }
             }
+        }
+
+        public float? GetCpuLoad()
+        {
+            EnsureCpuLoadSensors();
+
 
             if (_cpuLoadSensorsCache != null && _cpuLoadSensorsCache.Count > 0)
             {
@@ -66,6 +71,31 @@ namespace LiteMonitor.src.SystemServices
                 if (coreCount > 0) return (float)(totalLoad / coreCount);
             }
             return null;
+        }
+
+        /// <summary>
+        /// 获取每个逻辑核心的 CPU 负载（0-100，按传感器顺序）。
+        /// 无传感器或无有效值时返回 null；个别核心缺值填 0，保持槽位与核心数一致。
+        /// </summary>
+        public float[]? GetCpuCoreLoads()
+        {
+            EnsureCpuLoadSensors();
+
+            if (_cpuLoadSensorsCache == null || _cpuLoadSensorsCache.Count == 0) return null;
+
+            var loads = new float[_cpuLoadSensorsCache.Count];
+            bool any = false;
+            for (int i = 0; i < _cpuLoadSensorsCache.Count; i++)
+            {
+                var v = _cpuLoadSensorsCache[i].Value;
+                if (!v.HasValue || float.IsNaN(v.Value)) continue;
+                float pct = v.Value;
+                if (pct < 0f) pct = 0f;
+                if (pct > 100f) pct = 100f;
+                loads[i] = pct;
+                any = true;
+            }
+            return any ? loads : null;
         }
 
         /// <summary>

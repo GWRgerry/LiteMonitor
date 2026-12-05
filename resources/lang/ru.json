@@ -146,6 +146,7 @@
     "TaskbarSettings": "Панель задач",
     "TaskbarShow": "Показывать",
     "TaskbarSingleLine": "Одна строка",
+    "TaskbarCpuCores": "Нагрузка на ядро",
     "TaskbarHoverShowAll": "Детали при наведении",
     "TaskbarStyle": "Стиль",
     "TaskbarMonitor": "Экран",

@@ -1,0 +1,246 @@
+using System;
+using System.Drawing;
+using LiteMonitor;
+
+internal static class Program
+{
+    private static int _checks;
+    private static int _failures;
+
+    private static int Main()
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+        TestBandWidthBasics();
+        TestBandWidthCompression();
+        TestTruncation();
+        TestBandWidthDpi();
+        TestEmptyLoads();
+        TestBarGeometry();
+        TestClamping();
+        TestSmallHeight();
+        TestStatePropagation();
+        TestNoOverlap();
+        TestColumnRendering();
+        TestDrawAreaAndHeight();
+
+        Console.WriteLine();
+        Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    // 宽度：1 核 7、6 核 27、12 核 51（4 内边距 + 12*3 + 11*1）
+    private static void TestBandWidthBasics()
+    {
+        Check("0 核宽度为 0", CpuCoreBarGeometry.GetBandWidth(0, 1f) == 0);
+        Check("负数核数宽度为 0", CpuCoreBarGeometry.GetBandWidth(-4, 1f) == 0);
+        Check("1 核宽度 7", CpuCoreBarGeometry.GetBandWidth(1, 1f) == 7, CpuCoreBarGeometry.GetBandWidth(1, 1f).ToString());
+        Check("6 核宽度 27", CpuCoreBarGeometry.GetBandWidth(6, 1f) == 27, CpuCoreBarGeometry.GetBandWidth(6, 1f).ToString());
+        Check("12 核宽度 51", CpuCoreBarGeometry.GetBandWidth(12, 1f) == 51, CpuCoreBarGeometry.GetBandWidth(12, 1f).ToString());
+        Check("32 核宽度 131", CpuCoreBarGeometry.GetBandWidth(32, 1f) == 131, CpuCoreBarGeometry.GetBandWidth(32, 1f).ToString());
+    }
+
+    // 压缩：>32 核条宽降到 2，>64 核降到 1；仍超 160 时先收条宽再收间距，最终截断
+    private static void TestBandWidthCompression()
+    {
+        Check("33 核压缩到 102", CpuCoreBarGeometry.GetBandWidth(33, 1f) == 102, CpuCoreBarGeometry.GetBandWidth(33, 1f).ToString());
+        Check("64 核收紧条宽到 131", CpuCoreBarGeometry.GetBandWidth(64, 1f) == 131, CpuCoreBarGeometry.GetBandWidth(64, 1f).ToString());
+        Check("65 核条宽降为 1 → 133", CpuCoreBarGeometry.GetBandWidth(65, 1f) == 133, CpuCoreBarGeometry.GetBandWidth(65, 1f).ToString());
+        Check("128 核收掉间距 → 132", CpuCoreBarGeometry.GetBandWidth(128, 1f) == 132, CpuCoreBarGeometry.GetBandWidth(128, 1f).ToString());
+        Check("256 核封顶 160", CpuCoreBarGeometry.GetBandWidth(256, 1f) == 160, CpuCoreBarGeometry.GetBandWidth(256, 1f).ToString());
+        Check("512 核也不超过 160", CpuCoreBarGeometry.GetBandWidth(512, 1f) == 160, CpuCoreBarGeometry.GetBandWidth(512, 1f).ToString());
+        Check("大核数宽度随核数单调不减", CpuCoreBarGeometry.GetBandWidth(128, 1f) <= CpuCoreBarGeometry.GetBandWidth(256, 1f));
+    }
+
+    // 核心数超出列宽容量时只画放得下的部分，绝不越界
+    private static void TestTruncation()
+    {
+        int n = 256;
+        var loads = new float[n];
+        for (int i = 0; i < n; i++) loads[i] = 60f;
+        int width = CpuCoreBarGeometry.GetBandWidth(n, 1f);
+        var area = new Rectangle(0, 0, width, 20);
+        var bars = CpuCoreBarGeometry.Build(loads, area, 1f, p => 0);
+
+        Check("256 核按列宽截断后条数少于核数", bars.Length < n, bars.Length.ToString());
+        Check("256 核截断后仍不超过列宽", bars.Length > 0 && bars[bars.Length - 1].X + bars[bars.Length - 1].W <= width,
+            bars.Length > 0 ? (bars[bars.Length - 1].X + bars[bars.Length - 1].W).ToString() : "empty");
+        Check("256 核至少画出一根", bars.Length >= 1, bars.Length.ToString());
+    }
+
+    // DPI：宽度按比例放大且至少 1px；非法 dpi 回退 1.0
+    private static void TestBandWidthDpi()
+    {
+        Check("12 核 @1.25 = 63", CpuCoreBarGeometry.GetBandWidth(12, 1.25f) == 63, CpuCoreBarGeometry.GetBandWidth(12, 1.25f).ToString());
+        Check("12 核 @1.5 = 76", CpuCoreBarGeometry.GetBandWidth(12, 1.5f) == 76, CpuCoreBarGeometry.GetBandWidth(12, 1.5f).ToString());
+        Check("12 核 @2.0 = 102", CpuCoreBarGeometry.GetBandWidth(12, 2f) == 102, CpuCoreBarGeometry.GetBandWidth(12, 2f).ToString());
+        Check("非法 dpi 按 1.0 处理", CpuCoreBarGeometry.GetBandWidth(12, 0f) == 51, CpuCoreBarGeometry.GetBandWidth(12, 0f).ToString());
+    }
+
+    private static void TestEmptyLoads()
+    {
+        var area = new Rectangle(0, 0, 60, 30);
+        Check("null 负载返回空数组", CpuCoreBarGeometry.Build(null, area, 1f, p => 0).Length == 0);
+        Check("空数组返回空数组", CpuCoreBarGeometry.Build(Array.Empty<float>(), area, 1f, p => 0).Length == 0);
+        Check("零宽区域返回空数组", CpuCoreBarGeometry.Build(new[] { 50f }, new Rectangle(0, 0, 0, 30), 1f, p => 0).Length == 0);
+        Check("零高区域返回空数组", CpuCoreBarGeometry.Build(new[] { 50f }, new Rectangle(0, 0, 60, 0), 1f, p => 0).Length == 0);
+    }
+
+    // 条带自底部向上生长，高度按百分比
+    private static void TestBarGeometry()
+    {
+        var area = new Rectangle(10, 5, 60, 40);
+        var bars = CpuCoreBarGeometry.Build(new[] { 0f, 50f, 100f }, area, 1f, p => 0);
+
+        Check("条数等于核心数", bars.Length == 3, bars.Length.ToString());
+        Check("0% 高度为 0", bars[0].H == 0, bars[0].H.ToString());
+        Check("50% 高度为 20", bars[1].H == 20, bars[1].H.ToString());
+        Check("100% 高度为 40", bars[2].H == 40, bars[2].H.ToString());
+        Check("条宽 3px", bars[0].W == 3, bars[0].W.ToString());
+        Check("首根 X = 区域 X + 内边距", bars[0].X == 12, bars[0].X.ToString());
+        Check("第二根 X 前进 4px", bars[1].X == 16, bars[1].X.ToString());
+        Check("100% 条顶部贴区域顶", bars[2].Y == 5, bars[2].Y.ToString());
+        Check("50% 条底部贴区域底", bars[1].Y + bars[1].H == 45, (bars[1].Y + bars[1].H).ToString());
+        Check("100% 条底部贴区域底", bars[2].Y + bars[2].H == 45, (bars[2].Y + bars[2].H).ToString());
+    }
+
+    // 越界负载裁剪：负→0，>100→100，NaN→0
+    private static void TestClamping()
+    {
+        var area = new Rectangle(0, 0, 40, 20);
+        var bars = CpuCoreBarGeometry.Build(new[] { -10f, 150f, float.NaN }, area, 1f, p => 0);
+
+        Check("负值裁剪为 0", bars[0].H == 0, bars[0].H.ToString());
+        Check("150 裁剪为 100", bars[1].H == 20, bars[1].H.ToString());
+        Check("NaN 视为 0", bars[2].H == 0, bars[2].H.ToString());
+    }
+
+    // 极小高度下，非零负载至少 1px
+    private static void TestSmallHeight()
+    {
+        var area = new Rectangle(0, 0, 40, 4);
+        var bars = CpuCoreBarGeometry.Build(new[] { 1f, 10f, 0.4f, 0f }, area, 1f, p => 0);
+
+        Check("极小高度下 1% 至少 1px", bars[0].H == 1, bars[0].H.ToString());
+        Check("极小高度下 10% 为 1px", bars[1].H == 1, bars[1].H.ToString());
+        Check("极小高度下 0.4% 仍为 0", bars[2].H == 0, bars[2].H.ToString());
+        Check("极小高度下 0% 为 0", bars[3].H == 0, bars[3].H.ToString());
+    }
+
+    // stateOf 回调透传：按阈值给状态，渲染层据此取色
+    private static void TestStatePropagation()
+    {
+        var area = new Rectangle(0, 0, 40, 20);
+        Func<float, int> stateOf = pct => pct >= 90f ? 2 : (pct >= 70f ? 1 : 0);
+        var bars = CpuCoreBarGeometry.Build(new[] { 20f, 75f, 95f }, area, 1f, stateOf);
+
+        Check("低负载状态 0", bars[0].State == 0, bars[0].State.ToString());
+        Check("中负载状态 1", bars[1].State == 1, bars[1].State.ToString());
+        Check("高负载状态 2", bars[2].State == 2, bars[2].State.ToString());
+
+        var noCallback = CpuCoreBarGeometry.Build(new[] { 95f }, area, 1f, null!);
+        Check("无回调时不抛异常且状态 0", noCallback[0].State == 0, noCallback[0].State.ToString());
+    }
+
+    // 条带不重叠，且总宽与 GetBandWidth 一致（受上限约束时除外）
+    private static void TestNoOverlap()
+    {
+        int[] counts = { 1, 2, 6, 12, 16, 32, 33, 64, 65 };
+        foreach (int n in counts)
+        {
+            var loads = new float[n];
+            for (int i = 0; i < n; i++) loads[i] = 50f;
+            int width = CpuCoreBarGeometry.GetBandWidth(n, 1f);
+            var area = new Rectangle(0, 0, Math.Max(width, 4), 24);
+            var bars = CpuCoreBarGeometry.Build(loads, area, 1f, p => 0);
+
+            bool overlap = false;
+            for (int i = 1; i < bars.Length; i++)
+            {
+                if (bars[i].X < bars[i - 1].X + bars[i - 1].W) overlap = true;
+            }
+            Check($"{n} 核条带不重叠", !overlap);
+            Check($"{n} 核条带不超出区域", bars.Length == 0 || bars[bars.Length - 1].X + bars[bars.Length - 1].W <= area.Right,
+                bars.Length == 0 ? "empty" : (bars[bars.Length - 1].X + bars[bars.Length - 1].W).ToString());
+        }
+    }
+
+    // 渲染层等价：按真实列宽绘制，条带必须画得出来、不被无故压缩、不越界
+    private static void TestColumnRendering()
+    {
+        // 1 核：列宽 7，必须画出 1 根（旧实现因重复扣内边距一根都画不出）
+        var one = CpuCoreBarGeometry.BuildForColumn(new[] { 50f }, new Rectangle(0, 0, CpuCoreBarGeometry.GetBandWidth(1, 1f), 48), 1f, p => 0);
+        Check("1 核能画出 1 根", one.Length == 1, one.Length.ToString());
+        Check("1 核条宽 3px", one.Length == 1 && one[0].W == 3, one.Length == 1 ? one[0].W.ToString() : "empty");
+        Check("1 核条带左右对称", one.Length == 1 && one[0].X == 2 && one[0].X + one[0].W == 5,
+            one.Length == 1 ? one[0].X.ToString() : "empty");
+
+        // 6 / 12 / 32 核：条宽不应被压缩到 2px
+        foreach (int n in new[] { 6, 12, 32 })
+        {
+            var loads = new float[n];
+            for (int i = 0; i < n; i++) loads[i] = 50f;
+            int width = CpuCoreBarGeometry.GetBandWidth(n, 1f);
+            var bars = CpuCoreBarGeometry.BuildForColumn(loads, new Rectangle(0, 0, width, 48), 1f, p => 0);
+            Check($"{n} 核按列宽全部画出", bars.Length == n, bars.Length.ToString());
+            Check($"{n} 核条宽保持 3px", bars.Length > 0 && bars[0].W == 3, bars.Length > 0 ? bars[0].W.ToString() : "empty");
+            Check($"{n} 核不越出列宽", bars.Length > 0 && bars[bars.Length - 1].X + bars[bars.Length - 1].W <= width,
+                bars.Length > 0 ? (bars[bars.Length - 1].X + bars[bars.Length - 1].W).ToString() : "empty");
+        }
+
+        // 96 / 128 核：列宽够用时不截断
+        foreach (int n in new[] { 96, 128 })
+        {
+            var loads = new float[n];
+            for (int i = 0; i < n; i++) loads[i] = 50f;
+            int width = CpuCoreBarGeometry.GetBandWidth(n, 1f);
+            var bars = CpuCoreBarGeometry.BuildForColumn(loads, new Rectangle(0, 0, width, 48), 1f, p => 0);
+            Check($"{n} 核不被截断", bars.Length == n, bars.Length.ToString());
+            Check($"{n} 核不越出列宽", bars.Length > 0 && bars[bars.Length - 1].X + bars[bars.Length - 1].W <= width,
+                bars.Length > 0 ? (bars[bars.Length - 1].X + bars[bars.Length - 1].W).ToString() : "empty");
+        }
+
+        // 高 DPI：1 核 @1.5，列宽 10，条宽 4
+        var hidpi = CpuCoreBarGeometry.BuildForColumn(new[] { 50f }, new Rectangle(0, 0, CpuCoreBarGeometry.GetBandWidth(1, 1.5f), 48), 1.5f, p => 0);
+        Check("1 核 @1.5 能画出", hidpi.Length == 1, hidpi.Length.ToString());
+        Check("1 核 @1.5 条宽 4px", hidpi.Length == 1 && hidpi[0].W == 4, hidpi.Length == 1 ? hidpi[0].W.ToString() : "empty");
+    }
+
+    // 真实列高换算：底部让 1px，单行/双行模式下列高都等于任务栏高度
+    private static void TestDrawAreaAndHeight()
+    {
+        var col48 = new Rectangle(0, 0, 60, 48);
+        Check("48px 列高绘制区高 47", CpuCoreBarGeometry.GetDrawArea(col48, 1f).Height == 47,
+            CpuCoreBarGeometry.GetDrawArea(col48, 1f).Height.ToString());
+        Check("绘制区宽度不再收窄", CpuCoreBarGeometry.GetDrawArea(col48, 1f).Width == 60,
+            CpuCoreBarGeometry.GetDrawArea(col48, 1f).Width.ToString());
+        var col24 = new Rectangle(0, 0, 60, 24);
+        Check("24px 列高绘制区高 23", CpuCoreBarGeometry.GetDrawArea(col24, 1f).Height == 23,
+            CpuCoreBarGeometry.GetDrawArea(col24, 1f).Height.ToString());
+        var col3 = new Rectangle(0, 0, 60, 3);
+        Check("3px 列高让出 1px 后为 2", CpuCoreBarGeometry.GetDrawArea(col3, 1f).Height == 2,
+            CpuCoreBarGeometry.GetDrawArea(col3, 1f).Height.ToString());
+        var col2 = new Rectangle(0, 0, 60, 2);
+        Check("2px 列高保留原高", CpuCoreBarGeometry.GetDrawArea(col2, 1f).Height == 2,
+            CpuCoreBarGeometry.GetDrawArea(col2, 1f).Height.ToString());
+        var col0 = new Rectangle(0, 0, 60, 0);
+        Check("0px 列高不出现负数", CpuCoreBarGeometry.GetDrawArea(col0, 1f).Height == 0,
+            CpuCoreBarGeometry.GetDrawArea(col0, 1f).Height.ToString());
+
+        // 48px 任务栏：100% 铺满 47px，50% 为 24px
+        var full = CpuCoreBarGeometry.BuildForColumn(new[] { 100f, 50f, 0f }, col48, 1f, p => 0);
+        Check("满负载条高 47", full[0].H == 47, full[0].H.ToString());
+        Check("半负载条高 24", full[1].H == 24, full[1].H.ToString());
+        Check("空载条高 0", full[2].H == 0, full[2].H.ToString());
+    }
+
+    private static void Check(string name, bool ok, string? actual = null)
+    {
+        _checks++;
+        if (!ok)
+        {
+            _failures++;
+            Console.WriteLine($"  [失败] {name}{(actual == null ? "" : "（实际：" + actual + "）")}");
+        }
+    }
+}

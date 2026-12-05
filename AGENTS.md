@@ -30,11 +30,12 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 5 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`。
+- `test/` 下 6 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈：
 
 ```powershell
 dotnet run --project test/电池回归/电池回归.csproj -c Release
+dotnet run --project test/每核占用回归/每核占用回归.csproj -c Release   # 90 项断言
 ```
 - 单独构建（CI 也会做）：
 
@@ -72,3 +73,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 改行为前先读 `src/UI`、`src/System/HardwareServices`、`src/Core/Settings.cs` 相关代码，保持现有配置键兼容。
 - 电池指标（`BAT.*`）优先走 `BatteryService` 里的原生读取器 `BatteryReader`（句柄失效自动重枚举），LHM 传感器只作兜底；改这块时保持 `BatteryDevice` 的两种 `BATTERY_INFORMATION` 布局兼容与插电/放电符号约定。
 - 网页端自定义配置存在 `settings.json` 的 `WebUi` 节（`src/Core/WebUiConfig.cs`），整页模板占位符为 `FAVICON`、`AUTH_REQUIRED`、`WEBUI_JSON`；改内置页 `WebPageContent.IndexHtml` 时不要引入新的双花括号占位符以外的模板语法。
+- 任务栏「每核心 CPU 占用」条带（`src/UI/CpuCoreBarGeometry.cs` + `TaskbarRenderer.DrawCpuCores`）：条带是**合成列**（`Key = CPU.Cores`），不写回 `MonitorItems`，因此不要试图用 `MonitorItemConfig` 或标准键白名单去配置它；开关是 `Settings.TaskbarShowCpuCores`（默认 true）。几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。

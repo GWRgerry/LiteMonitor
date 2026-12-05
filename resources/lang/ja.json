@@ -147,6 +147,7 @@
     "TaskbarSettings": "タスクバー",
     "TaskbarShow": "タスクバー表示",
     "TaskbarSingleLine": "一行表示",
+    "TaskbarCpuCores": "コアごとの負荷",
     "TaskbarHoverShowAll": "ホバーで詳細表示",
     "TaskbarStyle": "スタイル",
     "TaskbarMonitor": "モニター",

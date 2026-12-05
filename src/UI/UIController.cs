@@ -21,6 +21,9 @@ namespace LiteMonitor
         private bool _dragging = false;
         private string _lastLayoutSignature = "";
 
+        // [新增] 每核心 CPU 负载缓存（合成列共享同一份数组）
+        private float[]? _cpuCoreLoads = null;
+
         private List<GroupLayoutInfo> _groups = new();
         private List<Column> _hxColsHorizontal = new();
         private List<Column> _hxColsTaskbar = new();
@@ -209,6 +212,9 @@ namespace LiteMonitor
                     void UpdateItem(MetricItem it) 
                     {
                         if (it == null) return;
+
+                        // [新增] 每核心条带列的数据由 Tick 统一刷新，这里跳过硬件取值
+                        if (it.Key == CpuCoreBarGeometry.MetricKey) return;
                         
                         // [新增] Dashboard 实时更新 (横版/任务栏)
                         if (it.Key.StartsWith("DASH."))
@@ -229,6 +235,17 @@ namespace LiteMonitor
                 
                 foreach (var col in _hxColsHorizontal) UpdateCol(col);
                 foreach (var col in _hxColsTaskbar) UpdateCol(col);
+
+                // [新增] 刷新每核心占用数据，并同步给任务栏合成列
+                // 硬件重载瞬间可能拿不到数据，此时保留上一帧的有效值，避免条带闪空
+                var coreLoads = _mon.GetCpuCoreLoads();
+                if (coreLoads != null && coreLoads.Length > 0) _cpuCoreLoads = coreLoads;
+
+                foreach (var col in _hxColsTaskbar)
+                {
+                    if (col.Top != null && col.Top.Key == CpuCoreBarGeometry.MetricKey)
+                        col.Top.CoreLoads = _cpuCoreLoads;
+                }
 
                 HardwareHistoryLogger.RecordSnapshot(_cfg, key => _mon.Get(key));
  
@@ -344,6 +361,36 @@ namespace LiteMonitor
         {
             _hxColsHorizontal = BuildColumnsCore(forTaskbar: false);
             _hxColsTaskbar = BuildColumnsCore(forTaskbar: true);
+
+            // [新增] 任务栏每核心占用条带：作为合成列插入，不写回 MonitorItems
+            InsertCpuCoresColumn(_hxColsTaskbar);
+        }
+
+        /// <summary>
+        /// 在任务栏列中插入「每核心占用」合成列（紧跟在 CPU.Load 列之后，找不到则放最前）。
+        /// 该列只存在于内存，不影响 settings.json 的监控项列表。
+        /// </summary>
+        private void InsertCpuCoresColumn(List<Column> cols)
+        {
+            if (!_cfg.TaskbarShowCpuCores) return;
+
+            var item = new MetricItem
+            {
+                Key = CpuCoreBarGeometry.MetricKey,
+                ShortLabel = " ",   // 隐藏标签，与 IP 等文本项一致的约定
+                CoreLoads = _cpuCoreLoads
+            };
+
+            int insertAt = 0;
+            for (int i = 0; i < cols.Count; i++)
+            {
+                if (cols[i].Top?.Key == "CPU.Load" || cols[i].Bottom?.Key == "CPU.Load")
+                {
+                    insertAt = i + 1;
+                    break;
+                }
+            }
+            cols.Insert(insertAt, new Column { Top = item });
         }
 
         private List<Column> BuildColumnsCore(bool forTaskbar)

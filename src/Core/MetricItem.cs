@@ -74,6 +74,11 @@ namespace LiteMonitor
         }
         
         public float? Value { get; set; } = null;
+
+        /// <summary>
+        /// 每核心负载（0-100），仅合成列 Key == "CPU.Cores" 使用；其它项保持 null。
+        /// </summary>
+        public float[]? CoreLoads { get; set; } = null;
         public float DisplayValue { get; set; } = 0f;
         public string TextValue { get; set; } = null;
 

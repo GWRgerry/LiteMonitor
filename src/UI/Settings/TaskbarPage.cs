@@ -115,6 +115,11 @@ namespace LiteMonitor.src.UI.SettingsPage
             _styleCombo.Enabled = !(Config?.TaskbarCustomLayout ?? false);
 
             group.AddToggle(this, "Menu.TaskbarSingleLine", () => Config?.TaskbarSingleLine ?? false, v => { if(Config!=null) Config.TaskbarSingleLine = v; });
+
+            // [新增] 每核心 CPU 占用条带开关（默认开启）
+            group.AddToggle(this, "Menu.TaskbarCpuCores",
+                () => Config?.TaskbarShowCpuCores ?? true,
+                v => { if (Config != null) Config.TaskbarShowCpuCores = v; });
             group.AddToggle(this, "Menu.TaskbarHoverShowAll", () => Config?.TaskbarHoverShowAll ?? false, v => { if (Config != null) Config.TaskbarHoverShowAll = v; });
             group.AddToggle(this, "Menu.ClickThrough", () => Config?.TaskbarClickThrough ?? false, v => { if(Config!=null) Config.TaskbarClickThrough = v; });
            

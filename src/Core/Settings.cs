@@ -90,6 +90,10 @@ namespace LiteMonitor
         // 任务栏行为配置
         public bool TaskbarClickThrough { get; set; } = false;     // 鼠标穿透
         public bool TaskbarSingleLine { get; set; } = false;// 单行显示
+
+        // ★★★ [新增] 任务栏显示每核心 CPU 占用条带 ★★★
+        // 开启后在 CPU 占用列之后插入一组竖条，条高对应该核心当前负载
+        public bool TaskbarShowCpuCores { get; set; } = true;
         public bool TaskbarHoverShowAll { get; set; } = true; // [新增] 悬浮显示所有监控项
         public int TaskbarManualOffset { get; set; } = 0;// 手动偏移量 (像素)
 

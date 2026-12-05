@@ -256,6 +256,25 @@ namespace LiteMonitor.src.SystemServices
             return null;
         }
 
+        /// <summary>
+        /// 获取每核心 CPU 负载（0-100）。无数据或硬件重载中返回 null。
+        /// </summary>
+        public float[]? GetCpuCoreLoads()
+        {
+            bool lockTaken = false;
+            try
+            {
+                Monitor.TryEnter(_lock, 10, ref lockTaken);
+                if (!lockTaken) return null;
+
+                return _componentProcessor.GetCpuCoreLoads();
+            }
+            finally
+            {
+                if (lockTaken) Monitor.Exit(_lock);
+            }
+        }
+
         public float? GetValue(string key)
         {
             // ★★★ [优化] 使用 TryEnter 避免 UI 线程因后台重载而卡死 ★★★

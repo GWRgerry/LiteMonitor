@@ -146,6 +146,7 @@
     "TaskbarSettings": "Barra Tareas",
     "TaskbarShow": "Mostrar",
     "TaskbarSingleLine": "Una línea",
+    "TaskbarCpuCores": "Carga por núcleo",
     "TaskbarHoverShowAll": "Detalles al pasar",
     "TaskbarStyle": "Estilo",
     "TaskbarMonitor": "Pantalla",

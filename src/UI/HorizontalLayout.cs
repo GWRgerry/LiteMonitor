@@ -154,11 +154,19 @@ namespace LiteMonitor
             return padV * 2 + ((isTaskbarSingle || isHorizontalSingle) ? _rowH : _rowH * 2);
         }
 
+        private const string CpuCoreKey = CpuCoreBarGeometry.MetricKey;
+
         private int MeasureMetricItem(Graphics g, MetricItem item, Settings.TBStyle s)
         {
             if (item == null) return 0;
 
             float dpi = _dpiScale;
+
+            // [新增] 每核心条带列：宽度由核心数决定，不走文本测量
+            if (item.Key == CpuCoreKey)
+            {
+                return CpuCoreBarGeometry.GetBandWidth(item.CoreLoads?.Length ?? 0, dpi);
+            }
 
             // [通用逻辑] 如果隐藏标签 (ShortLabel 为空 或 " ")，则只计算文本宽
             if (string.IsNullOrEmpty(item.ShortLabel) || item.ShortLabel == " ")
@@ -317,6 +325,10 @@ namespace LiteMonitor
                         hash = hash * 31 + text.Length;
                         // 关键：数字位宽一致，所以只对非数字字符（单位、小数点）做哈希
                         foreach (char c in text) if (!char.IsDigit(c)) hash = (hash << 5) - hash + c;
+
+                        // 每核心条带列的宽度随核心数变化，必须混入签名才能触发重建
+                        if (item.Key == CpuCoreKey)
+                            hash = hash * 31 + (item.CoreLoads?.Length ?? 0);
                     }
 
                     AddItemToHash(col.Top);

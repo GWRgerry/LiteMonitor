@@ -148,6 +148,7 @@
     "TaskbarSettings": "Taskbar",
     "TaskbarShow": "Show Taskbar",
     "TaskbarSingleLine": "Single Line",
+    "TaskbarCpuCores": "Per-Core Load",
     "TaskbarHoverShowAll": "Hover Details",
     "TaskbarStyle": "Style",
     "TaskbarMonitor": "Monitor",

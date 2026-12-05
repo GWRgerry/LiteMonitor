@@ -79,6 +79,13 @@ namespace LiteMonitor
 
             foreach (var col in cols)
             {
+                // [新增] 每核心 CPU 占用条带：独立绘制，必须放在 Top-only 分支之前
+                if (col.Top != null && col.Top.Key == CpuCoreBarGeometry.MetricKey)
+                {
+                    if (col.Bounds != Rectangle.Empty) DrawCpuCores(g, col.Top, col.Bounds, light);
+                    continue;
+                }
+
                 // ★★★ [新增]：如果只有 Top 没有 Bottom，强制使用全高绘制（居中）
                 if (col.Top != null && col.Bottom == null && col.Bounds != Rectangle.Empty)
                 {
@@ -91,6 +98,36 @@ namespace LiteMonitor
 
                 if (col.BoundsBottom != Rectangle.Empty && col.Bottom != null)
                     DrawItem(g, col.Bottom, col.BoundsBottom, light);
+            }
+        }
+
+        /// <summary>
+        /// 绘制每核心 CPU 占用条带。只画负载彩条本身：不画轨道底色、不填背景（透明键区域必须镂空）。
+        /// </summary>
+        private static void DrawCpuCores(Graphics g, MetricItem item, Rectangle rc, bool light)
+        {
+            var loads = item.CoreLoads;
+            if (loads == null || loads.Length == 0) return;
+
+            float dpi = g.DpiX / 96f;
+            if (dpi <= 0f) dpi = 1f;
+
+            // 区域换算（底部让 1px、左右内边距）统一由几何类负责，这里不能再收一次宽度
+            var area = CpuCoreBarGeometry.GetDrawArea(rc, dpi);
+            if (area.Width <= 0 || area.Height <= 0) return;
+
+            var bars = CpuCoreBarGeometry.BuildForColumn(loads, rc, dpi, pct => MetricUtils.GetState("CPU.Load", pct));
+            if (bars.Length == 0) return;
+
+            // 不画轨道底色：只保留实际负载的彩条，空载核心留空
+            foreach (var bar in bars)
+            {
+                if (bar.H <= 0) continue;
+                Color c = _useCustom ? GetCustomStateColor(bar.State) : GetStateColor(bar.State, light);
+                using (var brush = new SolidBrush(c))
+                {
+                    g.FillRectangle(brush, bar.X, bar.Y, bar.W, bar.H);
+                }
             }
         }
 

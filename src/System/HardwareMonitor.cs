@@ -123,6 +123,11 @@ namespace LiteMonitor.src.SystemServices
 
         public string GetNetworkIP() => _networkManager.GetCurrentIP();
 
+        /// <summary>
+        /// 获取每核心 CPU 负载（0-100，按核心顺序）。无数据返回 null。
+        /// </summary>
+        public float[]? GetCpuCoreLoads() => _valueProvider.GetCpuCoreLoads();
+
         // ★★★ 新增：允许主程序手动触发驱动检查 (用于解决启动弹窗冲突) ★★★
         public Task SmartCheckDriver() => _driverInstaller.SmartCheckDriver();
 

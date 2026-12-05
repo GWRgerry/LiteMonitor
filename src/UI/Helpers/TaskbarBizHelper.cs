@@ -220,6 +220,10 @@ namespace LiteMonitor.src.UI.Helpers
                 col.BoundsTop = Rectangle.Empty;
                 col.BoundsBottom = Rectangle.Empty;
 
+                // [新增] 垂直任务栏不显示每核心条带（横向条带在竖排里无法呈现），直接跳过
+                if (col.Top != null && col.Top.Key == CpuCoreBarGeometry.MetricKey) continue;
+                if (col.Bottom != null && col.Bottom.Key == CpuCoreBarGeometry.MetricKey) continue;
+
                 if (col.Top != null)
                 {
                     col.BoundsTop = new Rectangle(margin, y, contentWidth, itemHeight);

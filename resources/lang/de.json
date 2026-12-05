@@ -146,6 +146,7 @@
     "TaskbarSettings": "Taskleiste",
     "TaskbarShow": "Anzeigen",
     "TaskbarSingleLine": "Einzeilig",
+    "TaskbarCpuCores": "Last pro Kern",
     "TaskbarHoverShowAll": "Hover-Details",
     "TaskbarStyle": "Stil",
     "TaskbarMonitor": "Bildschirm",
