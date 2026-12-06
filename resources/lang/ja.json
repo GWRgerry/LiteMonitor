@@ -242,6 +242,13 @@
     "PluginRemoveTarget": "削除",
     "PluginTargetTitle": "# ターゲット",
     "PluginAddTarget": "+ ターゲット追加",
-    "PluginDeleteConfirm": "このコピーを削除しますか？"
+    "PluginDeleteConfirm": "このコピーを削除しますか？",
+    "CpuCoreGradient": "コア別バーのグラデーション",
+    "CpuCoreGradientEnabled": "グラデーションを有効化",
+    "CpuCoreGradientStop": "カラーストップ",
+    "CpuCoreGradientAdd": "+ カラーストップを追加",
+    "CpuCoreGradientRemove": "- 末尾を削除",
+    "CpuCoreGradientLimit": "カラーストップは最大 16 個",
+    "CpuCoreGradientTip": "各バーは 0～100% の色帯の下端から自分の区間を取り出します。低負荷では寒色系のまま、高負荷になって初めて 100% の色に届きます。カラーストップが 1 個だけならバー全体が単色になります。"
   }
 }

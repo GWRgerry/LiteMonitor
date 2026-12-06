@@ -24,6 +24,14 @@ internal static class Program
         TestColumnRendering();
         TestDrawAreaAndHeight();
 
+        // 条带渐变（颜色点解析 / 规范化 / 插值 / 色带位置）
+        TestGradientParsing();
+        TestGradientNormalize();
+        TestGradientInterpolate();
+        TestGradientBlend();
+        TestGradientSingleStop();
+        TestGradientSettingsRoundTrip();
+
         Console.WriteLine();
         Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
         return _failures == 0 ? 0 : 1;
@@ -232,6 +240,141 @@ internal static class Program
         Check("满负载条高 47", full[0].H == 47, full[0].H.ToString());
         Check("半负载条高 24", full[1].H == 24, full[1].H.ToString());
         Check("空载条高 0", full[2].H == 0, full[2].H.ToString());
+    }
+
+
+    // =====================================================================
+    //  条带渐变
+    // =====================================================================
+
+    // 解析：合法项通过，非法项跳过，百分比越界夹到 0..100
+    private static void TestGradientParsing()
+    {
+        Check("解析空列表得 0 个点", CpuCoreGradient.Parse(new string[0]).Length == 0);
+        Check("解析 null 得 0 个点", CpuCoreGradient.Parse(null).Length == 0);
+
+        var parsed = CpuCoreGradient.Parse(new[] { "50:#FF0000", "0:#00FF00", " 100 : #0000ff " });
+        Check("解析 3 个合法点", parsed.Length == 3, parsed.Length.ToString());
+        Check("解析保留原始顺序", parsed[0].Position == 50f, parsed[0].Position.ToString());
+        Check("解析颜色 #0000ff", parsed[2].B == 255, parsed[2].B.ToString());
+
+        var bad = CpuCoreGradient.Parse(new[] { "abc", "#FF0000", "50:xyz", "20:#FF00", "", "60:#00FF00" });
+        Check("非法项被跳过只剩 1 个", bad.Length == 1, bad.Length.ToString());
+        Check("留下来的那项是 60:#00FF00", bad[0].Position == 60f && bad[0].G == 255);
+
+        var clamped = CpuCoreGradient.Parse(new[] { "-30:#FFFFFF", "180:#00FF00" });
+        Check("百分比下限夹到 0", clamped[0].Position == 0f, clamped[0].Position.ToString());
+        Check("百分比上限夹到 100", clamped[1].Position == 100f, clamped[1].Position.ToString());
+
+        Check("不带 # 的十六进制也能解析", CpuCoreGradient.TryParseHex("3B82F6", out int r, out int g, out int b) && r == 0x3B && g == 0x82 && b == 0xF6);
+        Check("三字符色值不被接受", !CpuCoreGradient.TryParseHex("#FFF", out _, out _, out _));
+        Check("非法色值回退 fallback", CpuCoreGradient.SanitizeHex("nope", "#123456") == "#123456");
+    }
+
+    // 规范化：排序、同位置去重、上限截断、空回退默认
+    private static void TestGradientNormalize()
+    {
+        var sorted = CpuCoreGradient.Normalize(new[] { "100:#FF0000", "0:#3B82F6", "67:#EAB308", "33:#22C55E" });
+        Check("规范化后 4 个点", sorted.Length == 4, sorted.Length.ToString());
+        Check("规范化按百分比升序", sorted[0].Position == 0f && sorted[1].Position == 33f && sorted[2].Position == 67f && sorted[3].Position == 100f,
+            sorted[0].Position + "/" + sorted[1].Position + "/" + sorted[2].Position + "/" + sorted[3].Position);
+
+        var dup = CpuCoreGradient.Normalize(new[] { "50:#FF0000", "50:#00FF00", "80:#0000FF" });
+        Check("同位置去重到 2 个", dup.Length == 2, dup.Length.ToString());
+        Check("同位置保留先出现的颜色", dup[0].G == 0 && dup[0].R == 255);
+
+        Check("空输入回退默认 4 档", CpuCoreGradient.Normalize(new string[0]).Length == 4);
+        Check("null 回退默认 4 档", CpuCoreGradient.Normalize(null).Length == 4);
+
+        var many = new string[40];
+        for (int i = 0; i < many.Length; i++) many[i] = (i * 2) + ":#FFFFFF";
+        Check("超上限截断到 MaxStops", CpuCoreGradient.Normalize(many).Length == CpuCoreGradient.MaxStops,
+            CpuCoreGradient.Normalize(many).Length.ToString());
+    }
+
+    // 插值：端点固定、中间线性、单点纯色
+    private static void TestGradientInterpolate()
+    {
+        var stops = CpuCoreGradient.Normalize(new[] { "0:#000000", "100:#FFFFFF" });
+        var mid = CpuCoreGradient.Interpolate(stops, 50f);
+        Check("50% 处为灰（约 127）", mid.R >= 126 && mid.R <= 128, mid.R.ToString());
+        Check("0% 处取端点黑", CpuCoreGradient.Interpolate(stops, 0f).R == 0);
+        Check("100% 处取端点白", CpuCoreGradient.Interpolate(stops, 100f).R == 255);
+        Check("越界低端取首点", CpuCoreGradient.Interpolate(stops, -10f).R == 0);
+        Check("越界高端取末点", CpuCoreGradient.Interpolate(stops, 150f).R == 255);
+
+        var blue = CpuCoreGradient.Interpolate(stops, 25f);
+        Check("25% 处比 50% 暗", blue.R < mid.R, blue.R.ToString());
+        var seven = CpuCoreGradient.Interpolate(stops, 75f);
+        Check("75% 处比 50% 亮", seven.R > mid.R, seven.R.ToString());
+    }
+
+    // 竖直色带混合：位置从 0 到 1，顶部对应 100%
+    private static void TestGradientBlend()
+    {
+        var stops = CpuCoreGradient.Normalize(new[] { "0:#3B82F6", "33:#22C55E", "67:#EAB308", "100:#EF4444" });
+
+        var vpos = CpuCoreGradient.BuildBlendPositions(stops, true);
+        Check("竖直色带位置数量与色点一致", vpos.Length == stops.Length, vpos.Length.ToString());
+        Check("竖直色带首位置为 0", Math.Abs(vpos[0]) < 0.0001f, vpos[0].ToString());
+        Check("竖直色带末位置为 1", Math.Abs(vpos[vpos.Length - 1] - 1f) < 0.0001f, vpos[vpos.Length - 1].ToString());
+        for (int i = 1; i < vpos.Length; i++)
+        {
+            Check("竖直位置单调不减[" + i + "]", vpos[i] >= vpos[i - 1], vpos[i - 1] + "->" + vpos[i]);
+        }
+
+        var vcol = CpuCoreGradient.BuildBlendColors(stops, true);
+        Check("竖直色带顶部是 100% 的颜色", ((vcol[0] >> 16) & 0xFF) == 0xEF && ((vcol[0] >> 8) & 0xFF) == 0x44,
+            vcol[0].ToString("X6"));
+        Check("竖直色带底部是 0% 的颜色", ((vcol[vcol.Length - 1] >> 16) & 0xFF) == 0x3B && (vcol[vcol.Length - 1] & 0xFF) == 0xF6,
+            vcol[vcol.Length - 1].ToString("X6"));
+
+        var hpos = CpuCoreGradient.BuildBlendPositions(stops, false);
+        Check("水平色带首位置为 0", Math.Abs(hpos[0]) < 0.0001f);
+        Check("水平色带末位置为 1", Math.Abs(hpos[hpos.Length - 1] - 1f) < 0.0001f);
+        var hcol = CpuCoreGradient.BuildBlendColors(stops, false);
+        Check("水平色带起点是 0% 的颜色", ((hcol[0] >> 16) & 0xFF) == 0x3B, hcol[0].ToString("X6"));
+        Check("水平色带终点是 100% 的颜色", ((hcol[hcol.Length - 1] >> 16) & 0xFF) == 0xEF, hcol[hcol.Length - 1].ToString("X6"));
+    }
+
+    // 只有 1 个颜色点时整条纯色
+    private static void TestGradientSingleStop()
+    {
+        var single = CpuCoreGradient.Normalize(new[] { "0:#8B5CF6" });
+        Check("单点规范化后仍 1 个", single.Length == 1, single.Length.ToString());
+
+        var at0 = CpuCoreGradient.Interpolate(single, 0f);
+        var at100 = CpuCoreGradient.Interpolate(single, 100f);
+        Check("单点 0% 为纯色", at0.R == 0x8B && at0.G == 0x5C && at0.B == 0xF6, at0.Hex);
+        Check("单点 100% 仍为同一纯色", at100.Hex == at0.Hex, at100.Hex);
+
+        var pos = CpuCoreGradient.BuildBlendPositions(single, true);
+        Check("单点色带只有 1 个位置", pos.Length == 1, pos.Length.ToString());
+        Check("单点色带位置为 0", Math.Abs(pos[0]) < 0.0001f);
+    }
+
+    // 设置值往返：ToSettings 写回的字符串能被 Parse 原样读回
+    private static void TestGradientSettingsRoundTrip()
+    {
+        var stops = CpuCoreGradient.Normalize(new[] { "0:#3B82F6", "33:#22C55E", "67:#EAB308", "100:#EF4444" });
+        var settings = CpuCoreGradient.ToSettings(stops);
+        Check("写回设置得到 4 项", settings.Count == 4, settings.Count.ToString());
+        Check("写回格式带冒号", settings[0].Contains(":"), settings[0]);
+        Check("写回第一项为 0:#3B82F6", settings[0] == "0:#3B82F6", settings[0]);
+
+        var reread = CpuCoreGradient.Parse(settings);
+        Check("往返后点数不变", reread.Length == stops.Length, reread.Length.ToString());
+        bool same = true;
+        for (int i = 0; i < stops.Length; i++)
+        {
+            if (Math.Abs(reread[i].Position - stops[i].Position) > 0.01f || reread[i].R != stops[i].R
+                || reread[i].G != stops[i].G || reread[i].B != stops[i].B) same = false;
+        }
+        Check("往返后每个点位置与颜色一致", same);
+
+        // 小数百分比写回时取整
+        var frac = CpuCoreGradient.ToSettings(new[] { new GradientStop(33.7f, 0x11, 0x22, 0x33) });
+        Check("小数百分比写回取整为 34", frac[0] == "34:#112233", frac[0]);
     }
 
     private static void Check(string name, bool ok, string? actual = null)

@@ -243,6 +243,13 @@
     "PluginRemoveTarget": "Remove",
     "PluginTargetTitle": "# Target",
     "PluginAddTarget": "+ Add Target",
-    "PluginDeleteConfirm": "Delete this plugin copy?"
+    "PluginDeleteConfirm": "Delete this plugin copy?",
+    "CpuCoreGradient": "Per-core bar gradient",
+    "CpuCoreGradientEnabled": "Enable gradient",
+    "CpuCoreGradientStop": "Color stop",
+    "CpuCoreGradientAdd": "+ Add color stop",
+    "CpuCoreGradientRemove": "- Remove last",
+    "CpuCoreGradientLimit": "Up to 16 color stops",
+    "CpuCoreGradientTip": "Each bar takes its slice from the bottom of the full 0-100% ramp: low load stays cool, only near-full load reaches the 100% color. A single stop paints the whole bar in one color."
   }
 }

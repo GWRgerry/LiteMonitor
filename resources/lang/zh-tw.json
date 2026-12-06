@@ -239,6 +239,13 @@
     "PluginRemoveTarget": "移除",
     "PluginTargetTitle": "# 監控目標",
     "PluginAddTarget": "+ 新增監控目標",
-    "PluginDeleteConfirm": "確定要刪除此插件副本嗎？"
+    "PluginDeleteConfirm": "確定要刪除此插件副本嗎？",
+    "CpuCoreGradient": "每核心條帶漸變",
+    "CpuCoreGradientEnabled": "啟用漸變",
+    "CpuCoreGradientStop": "顏色點",
+    "CpuCoreGradientAdd": "+ 新增顏色點",
+    "CpuCoreGradientRemove": "- 刪除末尾",
+    "CpuCoreGradientLimit": "顏色點上限 16 個",
+    "CpuCoreGradientTip": "每條柱按負載百分比從整條色帶底部截取：低負載偏冷色，滿負載才見 100% 那一檔顏色；只有 1 個顏色點時整條為純色。"
   }
 }

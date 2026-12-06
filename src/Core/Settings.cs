@@ -94,6 +94,13 @@ namespace LiteMonitor
         // ★★★ [新增] 任务栏显示每核心 CPU 占用条带 ★★★
         // 开启后在 CPU 占用列之后插入一组竖条，条高对应该核心当前负载
         public bool TaskbarShowCpuCores { get; set; } = true;
+
+        // ★★★ [新增] 每核心条带的竖直渐变 ★★★
+        // 整个绘制区高度＝100%，柱子只截取自身负载那一段（底部对齐），所以低负载偏冷色、满负载才见顶端色。
+        // 每个颜色点的格式为 "百分比:#rrggbb"（百分比 0..100）；1 个点时整条为纯色。
+        // 默认 4 档：0% 蓝 / 33% 绿 / 67% 黄 / 100% 红；旧配置缺该键时由 Load() 补默认值。
+        public bool CpuCoreGradientEnabled { get; set; } = true;
+        public List<string> CpuCoreGradientStops { get; set; } = CpuCoreGradient.CreateDefault();
         public bool TaskbarHoverShowAll { get; set; } = true; // [新增] 悬浮显示所有监控项
         public int TaskbarManualOffset { get; set; } = 0;// 手动偏移量 (像素)
 
@@ -196,6 +203,12 @@ namespace LiteMonitor
             if (_instance.WebUi == null)
             {
                 _instance.WebUi = new WebUiConfig();
+            }
+
+            // 兼容旧配置：色带颜色点缺失或为空时补默认 4 档（JSON 里显式写 null 也能兜底）
+            if (_instance.CpuCoreGradientStops == null || _instance.CpuCoreGradientStops.Count == 0)
+            {
+                _instance.CpuCoreGradientStops = CpuCoreGradient.CreateDefault();
             }
 
             return _instance;

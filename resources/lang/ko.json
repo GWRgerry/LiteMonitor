@@ -241,6 +241,13 @@
     "PluginRemoveTarget": "제거",
     "PluginTargetTitle": "# 타겟",
     "PluginAddTarget": "+ 타겟 추가",
-    "PluginDeleteConfirm": "사본을 삭제하시겠습니까?"
+    "PluginDeleteConfirm": "사본을 삭제하시겠습니까?",
+    "CpuCoreGradient": "코어별 막대 그라데이션",
+    "CpuCoreGradientEnabled": "그라데이션 사용",
+    "CpuCoreGradientStop": "색상 지점",
+    "CpuCoreGradientAdd": "+ 색상 지점 추가",
+    "CpuCoreGradientRemove": "- 마지막 삭제",
+    "CpuCoreGradientLimit": "색상 지점은 최대 16개",
+    "CpuCoreGradientTip": "각 막대는 0~100% 색 띠의 아래쪽에서 자기 구간만 가져옵니다. 부하가 낮으면 차가운 색에 머물고, 부하가 꽉 차야 100% 색에 도달합니다. 색상 지점이 1개면 막대 전체가 단색입니다."
   }
 }

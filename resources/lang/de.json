@@ -241,6 +241,13 @@
     "PluginRemoveTarget": "Entfernen",
     "PluginTargetTitle": "# Ziel",
     "PluginAddTarget": "+ Ziel hinzufügen",
-    "PluginDeleteConfirm": "Kopie löschen?"
+    "PluginDeleteConfirm": "Kopie löschen?",
+    "CpuCoreGradient": "Verlauf der Kern-Balken",
+    "CpuCoreGradientEnabled": "Verlauf aktivieren",
+    "CpuCoreGradientStop": "Farbstopp",
+    "CpuCoreGradientAdd": "+ Farbstopp hinzufügen",
+    "CpuCoreGradientRemove": "- Letzten entfernen",
+    "CpuCoreGradientLimit": "Maximal 16 Farbstopps",
+    "CpuCoreGradientTip": "Jeder Balken entnimmt seinen Abschnitt vom unteren Ende des 0-100%-Verlaufs: geringe Last bleibt kühl, erst Volllast erreicht die 100%-Farbe. Ein einzelner Stopp färbt den Balken einfarbig."
   }
 }

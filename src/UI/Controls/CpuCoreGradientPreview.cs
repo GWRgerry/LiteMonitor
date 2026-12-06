@@ -1,0 +1,216 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Controls;
+
+namespace LiteMonitor
+{
+    /// <summary>
+    /// 每核心条带渐变的实时预览：左侧是 0→100% 的竖直色带（标出各颜色点位置），
+    /// 右侧用一排不同负载的示例柱子演示「按百分比截取」的真实效果。
+    /// 只负责绘制，颜色点由设置页传入。
+    /// </summary>
+    public class CpuCoreGradientPreview : Control
+    {
+        private GradientStop[] _stops = CpuCoreGradient.Parse(CpuCoreGradient.DefaultStops);
+        private bool _enabled = true;
+
+        // 示例柱子的负载：一条高低起伏的曲线，便于看出渐变随负载升高的变化
+        private static readonly float[] SampleLoads =
+            { 6f, 14f, 22f, 31f, 19f, 38f, 47f, 55f, 43f, 62f, 71f, 60f, 79f, 88f, 96f, 100f, 84f, 65f, 46f, 25f };
+
+        public CpuCoreGradientPreview()
+        {
+            this.DoubleBuffered = true;
+            this.SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                          ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            this.BackColor = Color.White;
+            this.Height = UIUtils.S(104);
+            this.Margin = new Padding(0);
+        }
+
+        public void SetStops(IEnumerable<string>? raw)
+        {
+            _stops = CpuCoreGradient.Normalize(raw);
+            Invalidate();
+        }
+
+        public void SetEnabledState(bool enabled)
+        {
+            _enabled = enabled;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.None;
+            g.PixelOffsetMode = PixelOffsetMode.None;
+
+            var client = ClientRectangle;
+            if (client.Width <= 40 || client.Height <= 20) return;
+
+            int pad = UIUtils.S(10);
+            int bandW = UIUtils.S(18);            // 左侧色带宽度
+            int labelW = UIUtils.S(34);           // 100% / 0% 标注宽度
+            int gapBandLabel = UIUtils.S(6);      // 色带与标注的间距
+            int gapBandSamples = UIUtils.S(18);   // 色带区与示例柱区的间距
+            int labelH = UIUtils.S(14);           // 底部百分比文字高度
+            int innerTop = pad;
+            int innerH = client.Height - pad * 2 - labelH;
+            if (innerH <= 6) return;
+
+            // 1) 左侧主色带：顶部＝100%，底部＝0%
+            int bandX = pad;
+            var band = new Rectangle(bandX, innerTop, bandW, innerH);
+            if (_enabled)
+            {
+                DrawVerticalBand(g, band);
+            }
+            else
+            {
+                using (var b = new SolidBrush(Color.FromArgb(235, 235, 235)))
+                    g.FillRectangle(b, band);
+                using (var p = new Pen(Color.FromArgb(210, 210, 210)))
+                    g.DrawRectangle(p, band);
+            }
+
+            // 2) 色带右侧的 100% / 0% 标注
+            using (var f = UIFonts.Regular(7.5f))
+            using (var b = new SolidBrush(Color.Gray))
+            {
+                g.DrawString("100%", f, b, new PointF(band.Right + gapBandLabel, innerTop - 2));
+                g.DrawString("0%", f, b, new PointF(band.Right + gapBandLabel, innerTop + innerH - 12));
+            }
+
+            // 3) 右侧示例柱：用剩余宽度尽量铺开
+            int samplesX = band.Right + gapBandLabel + labelW + gapBandSamples;
+            int samplesW = client.Width - pad - samplesX;
+            if (samplesW < UIUtils.S(40)) return;
+
+            int count = SampleLoads.Length;
+            int sampleGap = UIUtils.S(2);
+            int sampleW = Math.Min(UIUtils.S(12), (samplesW - (count - 1) * sampleGap) / count);
+            if (sampleW < 2) sampleW = 2;
+            int usedW = count * sampleW + (count - 1) * sampleGap;
+            // 左对齐，模拟任务栏里条带紧跟在文字后面的位置
+            int samplesStart = samplesX;
+
+            // 示例区的浅色底，表示「任务栏面板」
+            using (var bg = new SolidBrush(Color.FromArgb(248, 248, 250)))
+                g.FillRectangle(bg, new Rectangle(samplesStart - UIUtils.S(8), innerTop, usedW + UIUtils.S(16), innerH));
+
+            for (int i = 0; i < count; i++)
+            {
+                float pct = SampleLoads[i];
+                int h = (int)Math.Round(innerH * (pct / 100f));
+                if (h < 1) h = 1;
+                int x = samplesStart + i * (sampleW + sampleGap);
+                int y = innerTop + innerH - h;
+                var dst = new Rectangle(x, y, sampleW, h);
+
+                if (_enabled && _stops.Length >= 2)
+                {
+                    // 关键：渐变始终覆盖整个绘制区高度，柱子只截取自己那一段，
+                    // 这样才和任务栏上的真实效果一致（短柱偏冷色，满柱才见顶端色）。
+                    var full = new Rectangle(dst.X, innerTop, sampleW, innerH);
+                    var saved = g.Save();
+                    try
+                    {
+                        g.SetClip(dst);
+                        using (var lb = new LinearGradientBrush(full, Color.Black, Color.White, LinearGradientMode.Vertical))
+                        {
+                            lb.InterpolationColors = BuildBlend();
+                            g.FillRectangle(lb, full);
+                        }
+                    }
+                    finally { g.Restore(saved); }
+                }
+                else if (_enabled)
+                {
+                    // 单色点：整条纯色，GDI+ 的 ColorBlend 至少要 2 个元素，这里单独走纯色分支
+                    using (var b = new SolidBrush(BandColor(0)))
+                        g.FillRectangle(b, dst);
+                }
+                else
+                {
+                    using (var b = new SolidBrush(StateColor(pct)))
+                        g.FillRectangle(b, dst);
+                }
+            }
+
+            // 4) 关闭时给出说明
+            if (!_enabled)
+            {
+                using (var f = UIFonts.Regular(8f))
+                using (var b = new SolidBrush(Color.Gray))
+                    g.DrawString("渐变已关闭：柱子按占用状态用纯色", f, b, new PointF(band.Right + gapBandLabel, innerTop + 4));
+            }
+        }
+
+        /// <summary>单色点（或空配置）时整条色带的纯色：取该颜色点的 RGB。</summary>
+        private Color BandColor(int index)
+        {
+            if (_stops.Length == 0) return Color.FromArgb(0x3B, 0x82, 0xF6);
+            int i = index < 0 ? 0 : (index >= _stops.Length ? _stops.Length - 1 : index);
+            var s = _stops[i];
+            return Color.FromArgb(s.R, s.G, s.B);
+        }
+
+        /// <summary>关闭渐变时的回退色：与任务栏状态色一致（50% 以下绿、85% 以下黄、其余红）。</summary>
+        private static Color StateColor(float pct)
+        {
+            if (pct >= 85f) return ColorTranslator.FromHtml("#FF6666");
+            if (pct >= 60f) return ColorTranslator.FromHtml("#FFD666");
+            return ColorTranslator.FromHtml("#66FF99");
+        }
+
+        private void DrawVerticalBand(Graphics g, Rectangle rc)
+        {
+            if (_stops.Length <= 1)
+            {
+                var c = _stops.Length == 1
+                    ? Color.FromArgb(_stops[0].R, _stops[0].G, _stops[0].B)
+                    : Color.FromArgb(0x3B, 0x82, 0xF6);
+                using (var b = new SolidBrush(c)) g.FillRectangle(b, rc);
+            }
+            else
+            {
+                using (var lb = new LinearGradientBrush(rc, Color.Black, Color.White, LinearGradientMode.Vertical))
+                {
+                    lb.InterpolationColors = BuildBlend();
+                    g.FillRectangle(lb, rc);
+                }
+            }
+
+            using (var p = new Pen(Color.FromArgb(215, 215, 215)))
+                g.DrawRectangle(p, rc);
+
+            // 关键点刻度：色带左侧画小方块，方便看出各颜色点位置
+            foreach (var s in _stops)
+            {
+                int y = rc.Top + (int)Math.Round(rc.Height * (1f - s.Position / 100f));
+                if (y < rc.Top) y = rc.Top;
+                if (y > rc.Bottom) y = rc.Bottom;
+                using (var b = new SolidBrush(Color.FromArgb(s.R, s.G, s.B)))
+                    g.FillRectangle(b, rc.Left - UIUtils.S(4), y - 1, UIUtils.S(3), 3);
+            }
+        }
+
+        private ColorBlend BuildBlend()
+        {
+            var positions = CpuCoreGradient.BuildBlendPositions(_stops, true);
+            var colors = CpuCoreGradient.BuildBlendColors(_stops, true);
+            var arr = new Color[colors.Length];
+            for (int i = 0; i < colors.Length; i++)
+            {
+                int v = colors[i];
+                arr[i] = Color.FromArgb((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+            }
+            return new ColorBlend(positions.Length) { Positions = positions, Colors = arr };
+        }
+    }
+}

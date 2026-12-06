@@ -241,6 +241,13 @@
     "PluginRemoveTarget": "Убрать",
     "PluginTargetTitle": "# Цель",
     "PluginAddTarget": "+ Добавить цель",
-    "PluginDeleteConfirm": "Удалить копию?"
+    "PluginDeleteConfirm": "Удалить копию?",
+    "CpuCoreGradient": "Градиент полос по ядрам",
+    "CpuCoreGradientEnabled": "Включить градиент",
+    "CpuCoreGradientStop": "Цветовая точка",
+    "CpuCoreGradientAdd": "+ Добавить цветовую точку",
+    "CpuCoreGradientRemove": "- Удалить последнюю",
+    "CpuCoreGradientLimit": "Не более 16 цветовых точек",
+    "CpuCoreGradientTip": "Каждая полоса берёт свой отрезок от нижнего края шкалы 0-100%: при низкой нагрузке цвет остаётся холодным, а цвет 100% появляется только при полной загрузке. При одной точке полоса закрашивается одним цветом."
   }
 }

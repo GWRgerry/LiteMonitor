@@ -242,6 +242,13 @@
     "PluginRemoveTarget": "Retirer",
     "PluginTargetTitle": "# Cible",
     "PluginAddTarget": "+ Ajouter Cible",
-    "PluginDeleteConfirm": "Supprimer copie ?"
+    "PluginDeleteConfirm": "Supprimer copie ?",
+    "CpuCoreGradient": "Dégradé des barres par cœur",
+    "CpuCoreGradientEnabled": "Activer le dégradé",
+    "CpuCoreGradientStop": "Point de couleur",
+    "CpuCoreGradientAdd": "+ Ajouter un point",
+    "CpuCoreGradientRemove": "- Supprimer le dernier",
+    "CpuCoreGradientLimit": "16 points de couleur maximum",
+    "CpuCoreGradientTip": "Chaque barre prend son segment depuis le bas de la rampe 0-100 % : une charge faible reste froide, seul un plein régime atteint la couleur des 100 %. Un seul point colore la barre d'une teinte unie."
   }
 }
