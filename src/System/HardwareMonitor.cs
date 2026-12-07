@@ -128,6 +128,12 @@ namespace LiteMonitor.src.SystemServices
         /// </summary>
         public float[]? GetCpuCoreLoads() => _valueProvider.GetCpuCoreLoads();
 
+        /// <summary>
+        /// 读取系统内存状态快照（物理 / 提交 / 虚拟），供「已提交」「虚拟内存」文本指标使用。
+        /// 每次调用直接查询系统接口，不持有监控锁，失败返回 IsValid == false 的快照。
+        /// </summary>
+        public MemoryStatusSnapshot GetMemoryStatus() => _perfCounterManager.GetMemoryStatus();
+
         // ★★★ 新增：允许主程序手动触发驱动检查 (用于解决启动弹窗冲突) ★★★
         public Task SmartCheckDriver() => _driverInstaller.SmartCheckDriver();
 

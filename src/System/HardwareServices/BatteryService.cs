@@ -23,6 +23,12 @@ namespace LiteMonitor.src.SystemServices
         public static void ResetNativeReader() => _nativeReader.Reset();
 
         /// <summary>
+        /// 直接把原生读取的完整结构体交给上层（剩余容量/满充容量/可用时间等显示项使用）。
+        /// 复用 TryRead 的缓存，不会额外触发一次设备读取；返回 false 表示当前无可用原生读数。
+        /// </summary>
+        public static bool TryReadNative(out BatteryReading reading) => _nativeReader.TryRead(out reading);
+
+        /// <summary>
         /// 获取电池相关数值
         /// </summary>
         public static float? GetBatteryValue(string key, Dictionary<string, ISensor> sensorCache)

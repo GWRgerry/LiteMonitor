@@ -188,12 +188,21 @@ namespace LiteMonitor
             {
                 await Task.Run(() => _mon.UpdateAll());
 
+                // [新增] 刷新文字型指标（内存/电池文本项）缓存，每次 Tick 调用一次（内部自带节流）
+                TextMetrics.Poll(_cfg);
+
                 // ① 更新竖屏 items
                 foreach (var g in _groups)
                     foreach (var it in g.Items)
                     {
+                        // [新增] 文字型指标（内存提交/虚拟、电池剩余时间/容量）：只取文本，不做动画平滑
+                        if (TextMetrics.IsTextMetric(it.Key))
+                        {
+                            it.TextValue = TextMetrics.GetText(it.Key);
+                            it.Value = null;
+                        }
                         // [新增] Dashboard 实时更新
-                        if (it.Key.StartsWith("DASH."))
+                        else if (it.Key.StartsWith("DASH."))
                         {
                              string dashKey = it.Key.Substring(5);
                              string val = InfoService.Instance.GetValue(dashKey);
@@ -216,8 +225,14 @@ namespace LiteMonitor
                         // [新增] 每核心条带列的数据由 Tick 统一刷新，这里跳过硬件取值
                         if (it.Key == CpuCoreBarGeometry.MetricKey) return;
                         
+                        // [新增] 文字型指标（内存提交/虚拟、电池剩余时间/容量）：只取文本，不做动画平滑
+                        if (TextMetrics.IsTextMetric(it.Key))
+                        {
+                            it.TextValue = TextMetrics.GetText(it.Key);
+                            it.Value = null;
+                        }
                         // [新增] Dashboard 实时更新 (横版/任务栏)
-                        if (it.Key.StartsWith("DASH."))
+                        else if (it.Key.StartsWith("DASH."))
                         {
                              string dashKey = it.Key.Substring(5);
                              string val = InfoService.Instance.GetValue(dashKey);
@@ -326,8 +341,14 @@ namespace LiteMonitor
                 item.ShortLabel = defShort;
 
                 
+                // [新增] 文字型指标（内存提交/虚拟、电池剩余时间/容量）：文本直出，不读硬件值
+                if (TextMetrics.IsTextMetric(cfgItem.Key))
+                {
+                    item.TextValue = TextMetrics.GetText(cfgItem.Key);
+                    item.Value = null;
+                }
                 // ★★★ [新增] Dashboard 数据源绑定 ★★★
-                if (cfgItem.Key.StartsWith("DASH."))
+                else if (cfgItem.Key.StartsWith("DASH."))
                 {
                      string dashKey = cfgItem.Key.Substring(5); // DASH.HOST -> HOST
                      
@@ -463,8 +484,14 @@ namespace LiteMonitor
             item.ShortLabel = defShort;
 
 
+            // [新增] 文字型指标（内存提交/虚拟、电池剩余时间/容量）：文本直出，不读硬件值
+            if (TextMetrics.IsTextMetric(cfg.Key))
+            {
+                item.TextValue = TextMetrics.GetText(cfg.Key);
+                item.Value = null;
+            }
             // [新增] Dashboard 数据源绑定
-            if (cfg.Key.StartsWith("DASH."))
+            else if (cfg.Key.StartsWith("DASH."))
             {
                  string dashKey = cfg.Key.Substring(5);
                  // 立即尝试获取一次，如果是 Loading 且 NetworkManager 有缓存，则直接更新

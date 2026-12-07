@@ -188,6 +188,46 @@ namespace LiteMonitor.src.UI.SettingsPage
                 () => Config?.PreferredCaseFan ?? strAuto, v => { if (Config != null) Config.PreferredCaseFan = (v == strAuto ? "" : v); });
 
             AddGroupToPage(group);
+
+            // [新增] 电池文本项显示开关：剩余可用时间 / 剩余容量（Wh）
+            // 两个开关只控制 BAT.Remain / BAT.Wh 是否出现在面板，默认关闭；
+            // 勾选后由 SettingsHelper.SyncBatteryTextVisibility 回写 MonitorItems 的可见性，
+            // 下一个刷新周期内即出现在面板上，配置随 settings.json 持久化。
+            CreateBatteryTextCard();
+        }
+
+        private void CreateBatteryTextCard()
+        {
+            var group = new LiteSettingsGroup(LanguageManager.T("Menu.BatteryText"));
+
+            group.AddToggle(this, "Menu.BatteryShowRemain",
+                () => IsItemVisible(TextMetrics.KeyBatRemain),
+                v =>
+                {
+                    if (Config == null) return;
+                    Config.BatteryShowRemain = v;
+                    Config.SyncBatteryTextVisibility();
+                });
+
+            group.AddToggle(this, "Menu.BatteryShowWh",
+                () => IsItemVisible(TextMetrics.KeyBatWh),
+                v =>
+                {
+                    if (Config == null) return;
+                    Config.BatteryShowWh = v;
+                    Config.SyncBatteryTextVisibility();
+                });
+
+            // 开关状态始终从「显示项」的可见性读出，避免与显示项页不一致
+            bool IsItemVisible(string key)
+            {
+                var item = Config?.MonitorItems?.FirstOrDefault(
+                    x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+                return item != null && (item.VisibleInPanel || item.VisibleInTaskbar);
+            }
+
+            group.AddHint("Menu.BatteryTextTip");
+            AddGroupToPage(group);
         }
 
         private void CreateCalibrationCard()

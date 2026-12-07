@@ -205,6 +205,15 @@ namespace LiteMonitor.src.WebServer
                     string unitStr = InfoService.Instance.GetValue(unitKey);
                     if (!string.IsNullOrEmpty(unitStr)) unit = unitStr;
                 }
+                else if (TextMetrics.IsTextMetric(item.Key))
+                {
+                    // 纯文本型指标（虚拟内存/已提交、电池剩余时间/容量）：直接输出 TextMetrics 的完整文本，
+                    // 没有百分比与阈值语义，不能在下面按时跳过（它们的 Value 恒为 null）
+                    valStr = TextMetrics.GetText(item.Key);
+                    unit = "";
+                    pct = 0;
+                    status = 0;
+                }
                 else
                 {
                     // 硬件监控项

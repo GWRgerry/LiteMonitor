@@ -19,6 +19,8 @@
     "BAT.Power": "Bat Pwr",
     "BAT.Voltage": "Bat Volt",
     "BAT.Current": "Bat Curr",
+    "BAT.Remain": "Bat Remain",
+    "BAT.Wh": "Bat Wh",
     "CPU.Load": "CPU Usage",
     "CPU.Temp": "CPU Temp",
     "CPU.Clock": "CPU Clock",
@@ -31,6 +33,8 @@
     "GPU.VRAM": "VRAM Use",
     "GPU.Clock": "GPU Clock",
     "GPU.Power": "GPU Pwr",
+    "MEM.Committed": "RAM Committed",
+    "MEM.Virtual": "RAM Virtual",
     "GPU.Fan": "GPU Fan",
     "MEM.Load": "RAM Usage",
     "FPS": "FPS",
@@ -63,6 +67,8 @@
     "GPU.Power": "GPWR",
     "GPU.Fan": "GFAN",
     "MEM.Load": "RAM",
+    "MEM.Committed": "CMT",
+    "MEM.Virtual": "VM",
     "FPS": "FPS",
     "MOBO.Temp": "MOBO",
     "CASE.Fan": "Case",
@@ -76,7 +82,9 @@
     "BAT.Percent": "BAT",
     "BAT.Power": "BPWR",
     "BAT.Voltage": "BVOL",
-    "BAT.Current": "BCUR"
+    "BAT.Current": "BCUR",
+    "BAT.Remain": "ETA",
+    "BAT.Wh": "WH"
   },
   "Menu": {
     "__Comment_Global__": "--- Global ---",
@@ -232,6 +240,10 @@
     "Refresh": "Rate",
     "IgnoreSMBTraffic": "Ignore SMB Traffic",
     "MemoryDisplayMode": "RAM Display",
+    "BatteryText": "Battery Display",
+    "BatteryShowRemain": "Show Time Left",
+    "BatteryShowWh": "Show Remaining Wh",
+    "BatteryTextTip": "⚠️Shown only when a battery is present.",
 
     "__Comment_Page6__": "--- 6. Plugins (PluginPage) ---",
     "Plugins": "Plugins",

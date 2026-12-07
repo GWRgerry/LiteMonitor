@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using LiteMonitor.src.SystemServices.InfoService;
 
@@ -17,6 +18,7 @@ namespace LiteMonitor.src.Core
         Current,    // Current
         RPM,        // Fan, Pump
         FPS,        // FPS
+        Text,       // 纯文本型指标（虚拟内存/已提交、电池剩余时间/Wh），数值由 TextMetrics 格式化
         Unknown
     }
 
@@ -68,6 +70,9 @@ namespace LiteMonitor.src.Core
         public static MetricType GetType(string key)
         {
             if (string.IsNullOrEmpty(key)) return MetricType.Unknown;
+
+            // 纯文本型指标优先判定：它们的键名含 MEM / 有 BAT 前缀，必须先于下面所有规则
+            if (TextMetrics.IsTextMetric(key)) return MetricType.Text;
             
             if (key.Equals("FPS", StringComparison.OrdinalIgnoreCase)) return MetricType.FPS;
             if (key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase))
@@ -136,6 +141,16 @@ namespace LiteMonitor.src.Core
             // 4. 标准模式 (Panel)
             if (type == MetricType.FPS || type == MetricType.RPM) return $"{v:0}";
             if (type == MetricType.Frequency) return $"{v/1000f:F1}"; // 频率保持 F1，通常 GHz 需要一位小数
+
+            // [新增] 电池项精度：电压 / 电流 / 功耗统一到 3 位小数。
+            // 驱动原始精度是 1 mV、1 mWh，自适应格式只给 1~2 位会丢掉有效信息
+            // （11.861 V、0.352 A、16.123 W）；固定小数位同时让列宽更稳定。
+            // 剩余容量 BAT.Wh 由 TextMetrics.FormatWh 固定 2 位小数，不经过这里。
+            if (key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase))
+            {
+                if (type == MetricType.Voltage || type == MetricType.Current || type == MetricType.Power)
+                    return v.ToString("F3", CultureInfo.InvariantCulture);
+            }
             
             // 内存百分比、负载、温度、功耗等
 
@@ -187,6 +202,9 @@ namespace LiteMonitor.src.Core
         public static string GetUnitStr(string key, float? value, UnitContext context)
         {
             var type = GetType(key);
+
+            // 0. 纯文本型指标：文本已自带完整单位（GB / Wh / 时分秒），不再追加
+            if (type == MetricType.Text) return "";
             
             // 1. 内存 (GB vs %)
             if (type == MetricType.Memory) 
@@ -272,6 +290,9 @@ namespace LiteMonitor.src.Core
                 MetricType.RPM => "9999", // RPM
                 MetricType.DataSpeed => "9.9.",// MB
                 MetricType.DataSize => "9.9.",// MB
+                MetricType.Text => TextMetrics.SampleText(key),
+                // 电池电压/电流按 3 位小数显示，测宽样本也要更宽，避免列宽抖动
+                MetricType.Voltage or MetricType.Current or MetricType.Power when key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase) => "99.999",
                 _ => "99.9"
             };
         }
@@ -336,7 +357,7 @@ namespace LiteMonitor.src.Core
             // 状态判断应该基于它们相对于"历史最大值"的百分比，而不是绝对数值。
             // 例如：如果 CPU 频率跑到了 历史最大值的 90%，就认为是高负载(红色)。
             // 否则 4.0GHz 可能永远触发不了阈值。
-            if (type is MetricType.Frequency or MetricType.Power or MetricType.RPM or MetricType.FPS or MetricType.Voltage or MetricType.Current)
+            if (type is MetricType.Frequency or MetricType.Power or MetricType.RPM or MetricType.Voltage or MetricType.Current)
             {
                  // [Refactor] Use GetAdaptivePercentage directly since we are already inside the adaptive type check block
                  checkValue = GetAdaptivePercentage(key, value) * 100.0;
@@ -344,6 +365,19 @@ namespace LiteMonitor.src.Core
                  if (checkValue >= 90) return STATE_CRIT;
                  if (checkValue >= 80) return STATE_WARN;
                  return STATE_SAFE;
+            }
+            else if (type == MetricType.FPS)
+            {
+                // FPS 反向判定：帧率越高越好，低于阈值才报警（阈值见 Thresholds.Fps）
+                var (fpsWarn, fpsCrit) = GetThresholds(key);
+                if (checkValue <= fpsCrit) return STATE_CRIT;
+                if (checkValue <= fpsWarn) return STATE_WARN;
+                return STATE_SAFE;
+            }
+            else if (type == MetricType.Text)
+            {
+                // 纯文本项没有阈值语义，始终正常色
+                return STATE_SAFE;
             }
             else if (type is MetricType.DataSpeed or MetricType.DataSize)
             {
@@ -379,6 +413,7 @@ namespace LiteMonitor.src.Core
                     ? (key.IndexOf("UP", StringComparison.OrdinalIgnoreCase) >= 0 ? (th.NetUpMB.Warn, th.NetUpMB.Crit) : (th.NetDownMB.Warn, th.NetDownMB.Crit))
                     : (th.DiskIOMB.Warn, th.DiskIOMB.Crit),
                 MetricType.DataSize => (key.IndexOf("UP", StringComparison.OrdinalIgnoreCase) >= 0 ? (th.DataUpMB.Warn, th.DataUpMB.Crit) : (th.DataDownMB.Warn, th.DataDownMB.Crit)),
+                MetricType.FPS => (th.Fps.Warn, th.Fps.Crit),
                 MetricType.Percent => key.Equals("BAT.Percent", StringComparison.OrdinalIgnoreCase) ? (60, 20) : (th.Load.Warn, th.Load.Crit),
                 _ => (th.Load.Warn, th.Load.Crit)
             };
@@ -397,6 +432,8 @@ namespace LiteMonitor.src.Core
             
             if (type is MetricType.Frequency or MetricType.Power or MetricType.RPM or MetricType.FPS or MetricType.Voltage or MetricType.Current)
                 rawPct = GetAdaptivePercentage(key, value);
+            else if (type == MetricType.Text)
+                rawPct = 0.0;   // 纯文本项不画进度条
             else
                 rawPct = value / 100.0;
 

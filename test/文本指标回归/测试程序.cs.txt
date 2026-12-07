@@ -1,0 +1,648 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using LiteMonitor;
+using LiteMonitor.src.Core;
+
+// LiteMonitor 四项文本指标（MEM.Committed / MEM.Virtual / BAT.Remain / BAT.Wh）
+// 与 FPS 阈值（低值才红）的手工回归。
+// 只验证纯函数、类型判定、单位判定与状态判定，不读取真实电池/内存硬件。
+internal static class Program
+{
+    private static int _checks;
+    private static int _failures;
+
+    private static int Main()
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+        TestIsTextMetric();
+        TestKeys();
+        TestEmptyConstants();
+        TestFormatDuration();
+        TestComputeRemain();
+        TestFormatWh();
+        TestFormatCommit();
+        TestFormatPageFile();
+        TestSampleText();
+        TestMetricType();
+        TestUnitStr();
+        TestFpsThresholdDefaults();
+        TestBatterySwitches();
+        TestFpsState();
+        TestLoadState();
+        TestProgressValue();
+        TestUnpolledText();
+
+        Console.WriteLine();
+        Console.WriteLine($"检查 {_checks} 项，失败 {_failures} 项。");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    // =====================================================================
+    //  1. 文本指标键判定：精确匹配四个键，忽略大小写；其余一律 false
+    // =====================================================================
+    private static void TestIsTextMetric()
+    {
+        Check("MEM.Committed 判定为文本指标", TextMetrics.IsTextMetric("MEM.Committed"));
+        Check("MEM.Virtual 判定为文本指标", TextMetrics.IsTextMetric("MEM.Virtual"));
+        Check("BAT.Remain 判定为文本指标", TextMetrics.IsTextMetric("BAT.Remain"));
+        Check("BAT.Wh 判定为文本指标", TextMetrics.IsTextMetric("BAT.Wh"));
+
+        // 大小写混合也应命中
+        Check("mem.committed 小写命中", TextMetrics.IsTextMetric("mem.committed"));
+        Check("Mem.virtual 混合大小写命中", TextMetrics.IsTextMetric("Mem.virtual"));
+        Check("BAT.REMAIN 大写命中", TextMetrics.IsTextMetric("BAT.REMAIN"));
+        Check("bat.WH 混合大小写命中", TextMetrics.IsTextMetric("bat.WH"));
+
+        // 非文本指标必须为 false
+        Check("MEM.Load 不是文本指标", !TextMetrics.IsTextMetric("MEM.Load"));
+        Check("FPS 不是文本指标", !TextMetrics.IsTextMetric("FPS"));
+        Check("BAT.Percent 不是文本指标", !TextMetrics.IsTextMetric("BAT.Percent"));
+        Check("null 不是文本指标", !TextMetrics.IsTextMetric(null));
+        Check("空串不是文本指标", !TextMetrics.IsTextMetric(""));
+        Check("MEM 前缀不是文本指标", !TextMetrics.IsTextMetric("MEM"));
+        Check("MEM.Committed2 不是文本指标（精确匹配）", !TextMetrics.IsTextMetric("MEM.Committed2"));
+        Check("BAT 前缀不是文本指标", !TextMetrics.IsTextMetric("BAT"));
+    }
+
+    // =====================================================================
+    //  2. 键常量：值与字面量一致，Keys 覆盖四个且互不重复
+    // =====================================================================
+    private static void TestKeys()
+    {
+        Check("KeyMemCommitted 常量", TextMetrics.KeyMemCommitted == "MEM.Committed", TextMetrics.KeyMemCommitted);
+        Check("KeyMemVirtual 常量", TextMetrics.KeyMemVirtual == "MEM.Virtual", TextMetrics.KeyMemVirtual);
+        Check("KeyBatRemain 常量", TextMetrics.KeyBatRemain == "BAT.Remain", TextMetrics.KeyBatRemain);
+        Check("KeyBatWh 常量", TextMetrics.KeyBatWh == "BAT.Wh", TextMetrics.KeyBatWh);
+
+        Check("Keys 长度为 4", TextMetrics.Keys.Length == 4, TextMetrics.Keys.Length.ToString());
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string k in TextMetrics.Keys) seen.Add(k);
+        Check("Keys 四项互不相同", seen.Count == TextMetrics.Keys.Length, seen.Count.ToString());
+
+        bool covers = seen.Contains(TextMetrics.KeyMemCommitted)
+            && seen.Contains(TextMetrics.KeyMemVirtual)
+            && seen.Contains(TextMetrics.KeyBatRemain)
+            && seen.Contains(TextMetrics.KeyBatWh);
+        Check("Keys 覆盖四个常量", covers);
+
+        // 每个 Keys 成员都必须被 IsTextMetric 认可
+        bool allMatched = true;
+        foreach (string k in TextMetrics.Keys)
+        {
+            if (!TextMetrics.IsTextMetric(k)) allMatched = false;
+        }
+        Check("Keys 每一项都被 IsTextMetric 认可", allMatched);
+    }
+
+    // =====================================================================
+    //  3. 占位符常量：EmptyText 为无数据时的统一占位，EmptyDuration 为时间占位
+    // =====================================================================
+    private static void TestEmptyConstants()
+    {
+        Check("EmptyText 为 --", TextMetrics.EmptyText == "--", "[" + TextMetrics.EmptyText + "]");
+        // 即使将来占位符带上装饰性空格，语义上仍必须等价于两个短横线
+        Check("EmptyText 去空白后为 --", TextMetrics.EmptyText.Trim() == "--", "[" + TextMetrics.EmptyText + "]");
+        Check("EmptyDuration 为 --:--:--", TextMetrics.EmptyDuration == "--:--:--", TextMetrics.EmptyDuration);
+        Check("EmptyText 与 EmptyDuration 不同", TextMetrics.EmptyText != TextMetrics.EmptyDuration);
+    }
+
+    // =====================================================================
+    //  4. 时长格式化：h:mm:ss（小时不补零），无数据/非法值给占位符
+    // =====================================================================
+    private static void TestFormatDuration()
+    {
+        Check("Duration(null) 为 --:--:--", TextMetrics.FormatDuration(null) == "--:--:--", TextMetrics.FormatDuration(null));
+        Check("Duration(-1) 为 --:--:--", TextMetrics.FormatDuration(-1.0) == "--:--:--", TextMetrics.FormatDuration(-1.0));
+        Check("Duration(-3600) 为 --:--:--", TextMetrics.FormatDuration(-3600.0) == "--:--:--", TextMetrics.FormatDuration(-3600.0));
+        Check("Duration(0) 为 0:00:00", TextMetrics.FormatDuration(0.0) == "0:00:00", TextMetrics.FormatDuration(0.0));
+        Check("Duration(59) 为 0:00:59", TextMetrics.FormatDuration(59.0) == "0:00:59", TextMetrics.FormatDuration(59.0));
+        Check("Duration(60) 为 0:01:00", TextMetrics.FormatDuration(60.0) == "0:01:00", TextMetrics.FormatDuration(60.0));
+        Check("Duration(3599) 为 0:59:59", TextMetrics.FormatDuration(3599.0) == "0:59:59", TextMetrics.FormatDuration(3599.0));
+        Check("Duration(3600) 为 1:00:00", TextMetrics.FormatDuration(3600.0) == "1:00:00", TextMetrics.FormatDuration(3600.0));
+        Check("Duration(3661) 为 1:01:01", TextMetrics.FormatDuration(3661.0) == "1:01:01", TextMetrics.FormatDuration(3661.0));
+        Check("Duration(9327) 为 2:35:27", TextMetrics.FormatDuration(9327.0) == "2:35:27", TextMetrics.FormatDuration(9327.0));
+
+        // 小数四舍五入到秒：59.4 -> 59、59.6 -> 60
+        Check("Duration(59.4) 进位为 0:00:59", TextMetrics.FormatDuration(59.4) == "0:00:59", TextMetrics.FormatDuration(59.4));
+        Check("Duration(59.6) 进位为 0:01:00", TextMetrics.FormatDuration(59.6) == "0:01:00", TextMetrics.FormatDuration(59.6));
+
+        // 10 小时与 100 小时：小时位不截断、不补零
+        Check("Duration(36000) 为 10:00:00", TextMetrics.FormatDuration(36000.0) == "10:00:00", TextMetrics.FormatDuration(36000.0));
+        Check("Duration(360000) 为 100:00:00", TextMetrics.FormatDuration(360000.0) == "100:00:00", TextMetrics.FormatDuration(360000.0));
+
+        // 超过 360000 秒（100 小时）视为非法，给占位符
+        Check("Duration(360001) 为 --:--:--", TextMetrics.FormatDuration(360001.0) == "--:--:--", TextMetrics.FormatDuration(360001.0));
+
+        Check("Duration(NaN) 为 --:--:--", TextMetrics.FormatDuration(double.NaN) == "--:--:--", TextMetrics.FormatDuration(double.NaN));
+        Check("Duration(+Infinity) 为 --:--:--", TextMetrics.FormatDuration(double.PositiveInfinity) == "--:--:--", TextMetrics.FormatDuration(double.PositiveInfinity));
+        Check("Duration(-Infinity) 为 --:--:--", TextMetrics.FormatDuration(double.NegativeInfinity) == "--:--:--", TextMetrics.FormatDuration(double.NegativeInfinity));
+    }
+
+    // =====================================================================
+    //  4b. 剩余时间推算：四种供电状态全部覆盖（纯函数，不依赖真实电池）
+    // =====================================================================
+    private static void TestComputeRemain()
+    {
+        // --- 放电：剩余容量 / 平均功耗 ---
+        // 22.78 Wh、功耗 10 W → 2.278 h = 8200.8 s
+        double? d = TextMetrics.ComputeRemainSeconds(false, false, true, 22.78f, true, 28.65f, 10.0);
+        Check("放电可推算", d.HasValue, d?.ToString());
+        Check("放电 = 剩余/功耗×3600", d.HasValue && Near(d.Value, 8200.8, 0.5), d?.ToString());
+
+        // 放电时满电容量缺失也应能算（只要剩余容量在）
+        double? d2 = TextMetrics.ComputeRemainSeconds(false, false, true, 10f, false, 0f, 5.0);
+        Check("放电不依赖满充容量", d2.HasValue && Near(d2.Value, 7200.0, 0.5), d2?.ToString());
+
+        // --- 充电：还需充入的容量 / 平均功耗 ---
+        // 满 28.65、剩 22.78，差 5.87 Wh，功耗 10 W → 0.587 h = 2113.2 s
+        double? c = TextMetrics.ComputeRemainSeconds(true, true, true, 22.78f, true, 28.65f, 10.0);
+        Check("充电可推算", c.HasValue, c?.ToString());
+        Check("充电 = 差值/功耗×3600", c.HasValue && Near(c.Value, 2113.2, 0.5), c?.ToString());
+
+        // 已充满（差值 <= 0）→ 0 秒，不是 null
+        double? fullCharging = TextMetrics.ComputeRemainSeconds(true, true, true, 28.65f, true, 28.65f, 10.0);
+        Check("充电且已满为 0", fullCharging.HasValue && fullCharging.Value == 0.0, fullCharging?.ToString());
+
+        // 充电时缺满充容量 → 无法推算
+        Check("充电缺满充容量为 null", !TextMetrics.ComputeRemainSeconds(true, true, true, 22f, false, 0f, 10.0).HasValue);
+
+        // --- 插电未充电：只有真充满才 0，否则 null（限充场景） ---
+        double? idleFull = TextMetrics.ComputeRemainSeconds(true, false, true, 28.65f, true, 28.65f, 0.0);
+        Check("插电闲置且充满为 0", idleFull.HasValue && idleFull.Value == 0.0, idleFull?.ToString());
+        Check("插电闲置未充满为 null", !TextMetrics.ComputeRemainSeconds(true, false, true, 22.78f, true, 28.65f, 0.0).HasValue);
+        // 差 0.005 Wh 仍算充满（容差 0.01）
+        Check("插电闲置容差内算充满",
+            TextMetrics.ComputeRemainSeconds(true, false, true, 28.645f, true, 28.65f, 0.0) == 0.0);
+
+        // --- 功耗不可用 ---
+        Check("功耗过小为 null", !TextMetrics.ComputeRemainSeconds(false, false, true, 22f, true, 28f, 0.4).HasValue);
+        Check("功耗为 NaN 为 null", !TextMetrics.ComputeRemainSeconds(false, false, true, 22f, true, 28f, double.NaN).HasValue);
+        Check("功耗为 Infinity 为 null", !TextMetrics.ComputeRemainSeconds(false, false, true, 22f, true, 28f, double.PositiveInfinity).HasValue);
+
+        // --- 容量不可用 ---
+        Check("放电缺剩余容量为 null", !TextMetrics.ComputeRemainSeconds(false, false, false, 0f, true, 28f, 10.0).HasValue);
+        Check("放电剩余容量为负为 null", !TextMetrics.ComputeRemainSeconds(false, false, true, -1f, true, 28f, 10.0).HasValue);
+
+        // --- 上限保护：超过 100 小时视为不可信 ---
+        Check("超过 100 小时为 null", !TextMetrics.ComputeRemainSeconds(false, false, true, 1000f, true, 1000f, 1.0).HasValue);
+        Check("恰好 100 小时内可推算",
+            TextMetrics.ComputeRemainSeconds(false, false, true, 99.9f, true, 100f, 1.0).HasValue);
+
+        // --- 推算结果能被 FormatDuration 正确渲染 ---
+        Check("放电结果格式化", TextMetrics.FormatDuration(d) == "2:16:41", TextMetrics.FormatDuration(d));
+    }
+
+    // =====================================================================
+    //  5. Wh 格式化：两段固定两位小数，缺一段用 --
+    // =====================================================================
+    private static void TestFormatWh()
+    {
+        Check("Wh 45.23/56 完整输出", TextMetrics.FormatWh(45.23f, 56f) == "45.23 / 56.00 Wh", TextMetrics.FormatWh(45.23f, 56f));
+        Check("Wh 剩余为 null 只显示满电容量", TextMetrics.FormatWh(null, 56f) == "-- / 56.00 Wh", TextMetrics.FormatWh(null, 56f));
+        Check("Wh 满电容量为 null 只显示剩余", TextMetrics.FormatWh(45.23f, null) == "45.23 / -- Wh", TextMetrics.FormatWh(45.23f, null));
+        Check("Wh 两者皆 null", TextMetrics.FormatWh(null, null) == "-- / -- Wh", TextMetrics.FormatWh(null, null));
+
+        // 位数固定两位小数：0.5 必须写成 0.50
+        Check("Wh 固定两位小数", TextMetrics.FormatWh(0.5f, 1f) == "0.50 / 1.00 Wh", TextMetrics.FormatWh(0.5f, 1f));
+
+        // 非正容量视为无效：满电容量为 0、剩余为负都回落到 --
+        Check("Wh 满电容量为 0 时显示 --", TextMetrics.FormatWh(45.23f, 0f) == "45.23 / -- Wh", TextMetrics.FormatWh(45.23f, 0f));
+        Check("Wh 剩余为负时显示 --", TextMetrics.FormatWh(-1f, 56f) == "-- / 56.00 Wh", TextMetrics.FormatWh(-1f, 56f));
+        Check("Wh 剩余为 NaN 时显示 --", TextMetrics.FormatWh(float.NaN, 56f) == "-- / 56.00 Wh", TextMetrics.FormatWh(float.NaN, 56f));
+
+        string[] parts = SplitNumericParts(TextMetrics.FormatWh(45.23f, 56f), "Wh");
+        Check("Wh 剩余固定两位小数", DecimalDigits(parts[0]) == 2, parts[0]);
+        Check("Wh 容量固定两位小数", DecimalDigits(parts[1]) == 2, parts[1]);
+    }
+
+    // =====================================================================
+    //  6. 已提交/上限格式化：固定 1 位小数，上限为 0 时给占位符
+    // =====================================================================
+    private static void TestFormatCommit()
+    {
+        ulong committed = (ulong)Math.Round(18.4 * 1073741824.0); // 18.4 GB
+        ulong limit = 32UL * 1073741824UL;                        // 32 GB
+        string text = TextMetrics.FormatCommit(committed, limit);
+
+        Check("Commit 含分隔符 /", text.Contains("/", StringComparison.Ordinal), text);
+        Check("Commit 含单位 GB", text.Contains("GB", StringComparison.Ordinal), text);
+
+        string[] parts = SplitNumericParts(text, "GB");
+        Check("Commit 分成两段数值", parts[0].Length > 0 && parts[1].Length > 0, text);
+        Check("Commit 已提交固定 1 位小数", DecimalDigits(parts[0]) == 1, parts[0]);
+        Check("Commit 上限固定 1 位小数", DecimalDigits(parts[1]) == 1, parts[1]);
+        Check("Commit 已提交约为 18.4", Near(ParseNumber(parts[0]), 18.4), parts[0]);
+        Check("Commit 上限约为 32.0", Near(ParseNumber(parts[1]), 32.0), parts[1]);
+
+        // 上限为 0（无页面文件信息）时给占位符
+        Check("Commit 上限为 0 给占位符", TextMetrics.FormatCommit(committed, 0) == TextMetrics.EmptyText, "[" + TextMetrics.FormatCommit(committed, 0) + "]");
+        Check("Commit 上限为 0 时不含 GB", !TextMetrics.FormatCommit(committed, 0).Contains("GB", StringComparison.Ordinal));
+
+        // 已提交为 0 是合法值，应显示 0.0 而不是占位符
+        string zeroUsed = TextMetrics.FormatCommit(0, limit);
+        Check("Commit 已提交为 0 显示 0.0", zeroUsed.StartsWith("0.0", StringComparison.Ordinal), zeroUsed);
+    }
+
+    // =====================================================================
+    //  7. 页面文件格式化：固定 1 位小数，总量为 0 时给占位符
+    // =====================================================================
+    private static void TestFormatPageFile()
+    {
+        ulong used = (ulong)Math.Round(2.1 * 1073741824.0);   // 2.1 GB
+        ulong total = (ulong)Math.Round(15.9 * 1073741824.0); // 15.9 GB
+        string text = TextMetrics.FormatPageFile(used, total);
+
+        Check("PageFile 含分隔符 /", text.Contains("/", StringComparison.Ordinal), text);
+        Check("PageFile 含单位 GB", text.Contains("GB", StringComparison.Ordinal), text);
+
+        string[] parts = SplitNumericParts(text, "GB");
+        Check("PageFile 分成两段数值", parts[0].Length > 0 && parts[1].Length > 0, text);
+        Check("PageFile 已用固定 1 位小数", DecimalDigits(parts[0]) == 1, parts[0]);
+        Check("PageFile 总量固定 1 位小数", DecimalDigits(parts[1]) == 1, parts[1]);
+        Check("PageFile 已用约为 2.1", Near(ParseNumber(parts[0]), 2.1), parts[0]);
+        Check("PageFile 总量约为 15.9", Near(ParseNumber(parts[1]), 15.9), parts[1]);
+
+        Check("PageFile 总量为 0 给占位符", TextMetrics.FormatPageFile(used, 0) == TextMetrics.EmptyText, "[" + TextMetrics.FormatPageFile(used, 0) + "]");
+        Check("PageFile 总量为 0 时不含 GB", !TextMetrics.FormatPageFile(used, 0).Contains("GB", StringComparison.Ordinal));
+    }
+
+    // =====================================================================
+    //  8. 测宽样本：四个键都非空、不含中文、长度不超过 20
+    //     样本位数必须与真实文本一致，否则任务栏宽度会抖动
+    // =====================================================================
+    private static void TestSampleText()
+    {
+        string[] keys = { TextMetrics.KeyMemCommitted, TextMetrics.KeyMemVirtual, TextMetrics.KeyBatRemain, TextMetrics.KeyBatWh };
+        foreach (string key in keys)
+        {
+            string sample = TextMetrics.SampleText(key);
+            Check(key + " 样本非空", !string.IsNullOrEmpty(sample), sample);
+            Check(key + " 样本长度不超过 20", !string.IsNullOrEmpty(sample) && sample.Length <= 20, sample);
+            Check(key + " 样本不含中文", !string.IsNullOrEmpty(sample) && !HasChinese(sample), sample);
+        }
+
+        // 时间样本与真实格式等长（00:00:00 共 8 个字符）
+        Check("BAT.Remain 样本等长 8", TextMetrics.SampleText(TextMetrics.KeyBatRemain).Length == 8, TextMetrics.SampleText(TextMetrics.KeyBatRemain));
+        // 两位小时（10 小时以上）的文本宽度与样本一致；
+        // 注：不足 10 小时时 FormatDuration 返回 "1:00:00"（7 字符），比样本少一位，此处不做断言
+        Check("BAT.Remain 样本与两位小时文本等长",
+            TextMetrics.SampleText(TextMetrics.KeyBatRemain).Length == TextMetrics.FormatDuration(36000.0).Length,
+            TextMetrics.SampleText(TextMetrics.KeyBatRemain) + " vs " + TextMetrics.FormatDuration(36000.0));
+        // Wh 样本与真实格式等长
+        Check("BAT.Wh 样本与格式化结果等长",
+            TextMetrics.SampleText(TextMetrics.KeyBatWh).Length == TextMetrics.FormatWh(45.23f, 56f).Length,
+            TextMetrics.SampleText(TextMetrics.KeyBatWh) + " vs " + TextMetrics.FormatWh(45.23f, 56f));
+        // 两个内存项样本一致（同一套格式）
+        Check("两个内存项样本一致",
+            TextMetrics.SampleText(TextMetrics.KeyMemCommitted) == TextMetrics.SampleText(TextMetrics.KeyMemVirtual),
+            TextMetrics.SampleText(TextMetrics.KeyMemCommitted));
+
+        // 内存样本与真实容量文本等长（"00.0 / 00.0 GB" 对应 "18.4 / 32.0 GB"）
+        ulong commitBytes = (ulong)Math.Round(18.4 * 1073741824.0);
+        ulong limitBytes = 32UL * 1073741824UL;
+        string commitText = TextMetrics.FormatCommit(commitBytes, limitBytes);
+        Check("内存样本与容量文本等长",
+            TextMetrics.SampleText(TextMetrics.KeyMemCommitted).Length == commitText.Length,
+            TextMetrics.SampleText(TextMetrics.KeyMemCommitted) + " vs " + commitText);
+
+        // 未知键也给非空样本，避免测宽拿到 null 崩掉
+        Check("未知键样本非空", !string.IsNullOrEmpty(TextMetrics.SampleText("CPU.Load")), "[" + TextMetrics.SampleText("CPU.Load") + "]");
+
+        // MetricUtils 的测宽取值必须转交 TextMetrics.SampleText
+        Check("GetSampleValueStr(MEM.Committed) 走样本",
+            MetricUtils.GetSampleValueStr(TextMetrics.KeyMemCommitted) == TextMetrics.SampleText(TextMetrics.KeyMemCommitted),
+            MetricUtils.GetSampleValueStr(TextMetrics.KeyMemCommitted));
+        Check("GetSampleValueStr(BAT.Remain) 走样本",
+            MetricUtils.GetSampleValueStr(TextMetrics.KeyBatRemain) == TextMetrics.SampleText(TextMetrics.KeyBatRemain),
+            MetricUtils.GetSampleValueStr(TextMetrics.KeyBatRemain));
+        Check("GetSampleValueStr(BAT.Wh) 走样本",
+            MetricUtils.GetSampleValueStr(TextMetrics.KeyBatWh) == TextMetrics.SampleText(TextMetrics.KeyBatWh),
+            MetricUtils.GetSampleValueStr(TextMetrics.KeyBatWh));
+    }
+
+    // =====================================================================
+    //  9. 类型判定：四个键走 Text，原有键的类型不变
+    // =====================================================================
+    private static void TestMetricType()
+    {
+        Check("GetType(MEM.Committed) 为 Text", MetricUtils.GetType("MEM.Committed") == MetricType.Text, MetricUtils.GetType("MEM.Committed").ToString());
+        Check("GetType(MEM.Virtual) 为 Text", MetricUtils.GetType("MEM.Virtual") == MetricType.Text, MetricUtils.GetType("MEM.Virtual").ToString());
+        Check("GetType(BAT.Remain) 为 Text", MetricUtils.GetType("BAT.Remain") == MetricType.Text, MetricUtils.GetType("BAT.Remain").ToString());
+        Check("GetType(BAT.Wh) 为 Text", MetricUtils.GetType("BAT.Wh") == MetricType.Text, MetricUtils.GetType("BAT.Wh").ToString());
+        Check("GetType(mem.committed) 大小写不敏感", MetricUtils.GetType("mem.committed") == MetricType.Text, MetricUtils.GetType("mem.committed").ToString());
+
+        // 原有类型判定不受影响：MEM 前缀仍走 Memory，BAT 其它项仍是 Percent，FPS 仍是 FPS
+        Check("GetType(MEM.Load) 为 Memory", MetricUtils.GetType("MEM.Load") == MetricType.Memory, MetricUtils.GetType("MEM.Load").ToString());
+        Check("GetType(BAT.Percent) 为 Percent", MetricUtils.GetType("BAT.Percent") == MetricType.Percent, MetricUtils.GetType("BAT.Percent").ToString());
+        Check("GetType(BAT.Power) 为 Power", MetricUtils.GetType("BAT.Power") == MetricType.Power, MetricUtils.GetType("BAT.Power").ToString());
+        Check("GetType(FPS) 为 FPS", MetricUtils.GetType("FPS") == MetricType.FPS, MetricUtils.GetType("FPS").ToString());
+    }
+
+    // =====================================================================
+    //  10. 单位：文本指标在四种上下文下都不追加单位
+    // =====================================================================
+    private static void TestUnitStr()
+    {
+        string[] keys = { TextMetrics.KeyMemCommitted, TextMetrics.KeyMemVirtual, TextMetrics.KeyBatRemain, TextMetrics.KeyBatWh };
+        MetricUtils.UnitContext[] contexts =
+        {
+            MetricUtils.UnitContext.Panel,
+            MetricUtils.UnitContext.Taskbar,
+            MetricUtils.UnitContext.SettingsPanel,
+            MetricUtils.UnitContext.SettingsTaskbar
+        };
+
+        foreach (string key in keys)
+        {
+            foreach (MetricUtils.UnitContext ctx in contexts)
+            {
+                string unit = MetricUtils.GetUnitStr(key, 50f, ctx);
+                Check(key + " 在 " + ctx + " 下无单位", unit == "", "[" + unit + "]");
+            }
+        }
+
+        // 对照：FPS 仍带单位，说明 GetUnitStr 没有被整体改空
+        Check("FPS 在 Panel 下单位非空", MetricUtils.GetUnitStr("FPS", 60f, MetricUtils.UnitContext.Panel) != "");
+    }
+
+    // =====================================================================
+    //  11. FPS 阈值的默认取值：Warn=45、Crit=30（低值才报警，反向）
+    //     这里用 new Settings() 取「内置默认值」，不受本机 settings.json 影响
+    // =====================================================================
+    private static void TestFpsThresholdDefaults()
+    {
+        var defaults = new Settings();
+        var fps = defaults.Thresholds.Fps;
+        Check("FPS 默认 Warn 为 45", Near(fps.Warn, 45.0), fps.Warn.ToString(CultureInfo.InvariantCulture));
+        Check("FPS 默认 Crit 为 30", Near(fps.Crit, 30.0), fps.Crit.ToString(CultureInfo.InvariantCulture));
+        Check("FPS 的 Crit 低于 Warn（反向阈值）", fps.Crit < fps.Warn, fps.Crit + " / " + fps.Warn);
+
+        // 普通负载阈值不应被一起改小
+        var load = defaults.Thresholds.Load;
+        Check("Load 默认 Warn 仍为 60", Near(load.Warn, 60.0), load.Warn.ToString(CultureInfo.InvariantCulture));
+        Check("Load 默认 Crit 仍为 85", Near(load.Crit, 85.0), load.Crit.ToString(CultureInfo.InvariantCulture));
+
+        // 电池文本项的两个开关默认关闭，避免默认界面出现空行
+        Check("BatteryShowRemain 默认 false", !defaults.BatteryShowRemain);
+        Check("BatteryShowWh 默认 false", !defaults.BatteryShowWh);
+    }
+
+    // =====================================================================
+    //  11b. 电池文本项开关与可见性的双向同步（纯内存配置，不读硬件）
+    // =====================================================================
+    private static void TestBatterySwitches()
+    {
+        var cfg = new Settings();
+
+        // 开关 -> 可见性：勾选后 BAT.Remain / BAT.Wh 必须出现在面板上
+        cfg.MonitorItems = new List<MonitorItemConfig>
+        {
+            new MonitorItemConfig { Key = TextMetrics.KeyBatRemain, VisibleInPanel = false, VisibleInTaskbar = false },
+            new MonitorItemConfig { Key = TextMetrics.KeyBatWh, VisibleInPanel = false, VisibleInTaskbar = false }
+        };
+        cfg.BatteryShowRemain = true;
+        cfg.BatteryShowWh = true;
+        cfg.SyncBatteryTextVisibility();
+
+        var remainItem = cfg.MonitorItems.Find(x => x.Key == TextMetrics.KeyBatRemain);
+        var whItem = cfg.MonitorItems.Find(x => x.Key == TextMetrics.KeyBatWh);
+        Check("勾选后 BAT.Remain 面板可见", remainItem != null && remainItem.VisibleInPanel);
+        Check("勾选后 BAT.Wh 面板可见", whItem != null && whItem.VisibleInPanel);
+
+        // 取消勾选 -> 面板与任务栏都不可见（文本较宽，任务栏不保留）
+        cfg.BatteryShowRemain = false;
+        cfg.BatteryShowWh = false;
+        cfg.SyncBatteryTextVisibility();
+        Check("取消勾选后 BAT.Remain 不可见", remainItem != null && !remainItem.VisibleInPanel);
+        Check("取消勾选后 BAT.Wh 不可见", whItem != null && !whItem.VisibleInPanel);
+        Check("取消勾选后 BAT.Remain 任务栏也不可见", remainItem != null && !remainItem.VisibleInTaskbar);
+        Check("取消勾选后 BAT.Wh 任务栏也不可见", whItem != null && !whItem.VisibleInTaskbar);
+
+        // 反向同步：以「显示项」页的可见性为准反推开关
+        cfg.MonitorItems[0].VisibleInPanel = true;
+        cfg.MonitorItems[1].VisibleInPanel = false;
+        cfg.SyncBatteryTextSwitchesFromItems();
+        Check("由可见性反推开 BAT.Remain 开关", cfg.BatteryShowRemain);
+        Check("由可见性反推开 BAT.Wh 开关", !cfg.BatteryShowWh);
+
+        // 没有对应项时不抛异常、不改动开关
+        cfg.MonitorItems = new List<MonitorItemConfig>();
+        bool noThrow = true;
+        try
+        {
+            cfg.BatteryShowRemain = true;
+            cfg.BatteryShowWh = true;
+            cfg.SyncBatteryTextVisibility();
+            cfg.SyncBatteryTextSwitchesFromItems();
+        }
+        catch (Exception)
+        {
+            noThrow = false;
+        }
+        Check("缺少电池文本项时同步不抛异常", noThrow);
+
+        // MonitorItems 为 null 也要安全返回
+        bool nullSafe = true;
+        try
+        {
+            var empty = new Settings { MonitorItems = null! };
+            empty.SyncBatteryTextVisibility();
+            empty.SyncBatteryTextSwitchesFromItems();
+        }
+        catch (Exception)
+        {
+            nullSafe = false;
+        }
+        Check("MonitorItems 为 null 时同步不抛异常", nullSafe);
+    }
+
+    // =====================================================================
+    //  12. FPS 状态判定反向：低于阈值才红，其余一律正常
+    // =====================================================================
+    private static void TestFpsState()
+    {
+        Check("FPS 20 为严重", MetricUtils.GetState("FPS", 20) == MetricUtils.STATE_CRIT, StateName(MetricUtils.GetState("FPS", 20)));
+        Check("FPS 30 为严重（临界）", MetricUtils.GetState("FPS", 30) == MetricUtils.STATE_CRIT, StateName(MetricUtils.GetState("FPS", 30)));
+        Check("FPS 31 为警告", MetricUtils.GetState("FPS", 31) == MetricUtils.STATE_WARN, StateName(MetricUtils.GetState("FPS", 31)));
+        Check("FPS 45 为警告（临界）", MetricUtils.GetState("FPS", 45) == MetricUtils.STATE_WARN, StateName(MetricUtils.GetState("FPS", 45)));
+        Check("FPS 46 为正常", MetricUtils.GetState("FPS", 46) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("FPS", 46)));
+        Check("FPS 60 为正常", MetricUtils.GetState("FPS", 60) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("FPS", 60)));
+        Check("FPS 120 为正常", MetricUtils.GetState("FPS", 120) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("FPS", 120)));
+        Check("FPS 0 为严重", MetricUtils.GetState("FPS", 0) == MetricUtils.STATE_CRIT, StateName(MetricUtils.GetState("FPS", 0)));
+        Check("FPS NaN 为正常", MetricUtils.GetState("FPS", double.NaN) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("FPS", double.NaN)));
+
+        // 与旧行为对照：高帧率不再因为"达到历史最大值 90%"就变红
+        Check("FPS 144 为正常（不再按相对百分比判红）", MetricUtils.GetState("FPS", 144) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("FPS", 144)));
+
+        // 边界再用「当前生效阈值」复核一遍：本机存在 settings.json 时断言依然成立
+        var (warn, crit) = MetricUtils.GetThresholds("FPS");
+        Check("FPS 恰好等于 Crit 判红", MetricUtils.GetState("FPS", crit) == MetricUtils.STATE_CRIT, crit + " → " + StateName(MetricUtils.GetState("FPS", crit)));
+        Check("FPS 略高于 Crit 判黄", MetricUtils.GetState("FPS", crit + 1) == MetricUtils.STATE_WARN, (crit + 1) + " → " + StateName(MetricUtils.GetState("FPS", crit + 1)));
+        Check("FPS 恰好等于 Warn 判黄", MetricUtils.GetState("FPS", warn) == MetricUtils.STATE_WARN, warn + " → " + StateName(MetricUtils.GetState("FPS", warn)));
+        Check("FPS 略高于 Warn 判正常", MetricUtils.GetState("FPS", warn + 1) == MetricUtils.STATE_SAFE, (warn + 1) + " → " + StateName(MetricUtils.GetState("FPS", warn + 1)));
+        Check("FPS 生效阈值为反向（Crit < Warn）", crit < warn, crit + " / " + warn);
+    }
+
+    // =====================================================================
+    //  13. 普通负载阈值不受影响：默认 Load 60/85，高值才红
+    // =====================================================================
+    private static void TestLoadState()
+    {
+        // 普通指标一律「高值才报警」：边界用当前生效阈值复核，避免受本机 settings.json 影响
+        var (warn, crit) = MetricUtils.GetThresholds("CPU.Load");
+        Check("CPU.Load 低于 Warn 为正常", MetricUtils.GetState("CPU.Load", warn - 1) == MetricUtils.STATE_SAFE, (warn - 1) + " → " + StateName(MetricUtils.GetState("CPU.Load", warn - 1)));
+        Check("CPU.Load 等于 Warn 为警告", MetricUtils.GetState("CPU.Load", warn) == MetricUtils.STATE_WARN, warn + " → " + StateName(MetricUtils.GetState("CPU.Load", warn)));
+        Check("CPU.Load 等于 Crit 为严重", MetricUtils.GetState("CPU.Load", crit) == MetricUtils.STATE_CRIT, crit + " → " + StateName(MetricUtils.GetState("CPU.Load", crit)));
+        Check("CPU.Load 高于 Crit 为严重", MetricUtils.GetState("CPU.Load", crit + 1) == MetricUtils.STATE_CRIT, (crit + 1) + " → " + StateName(MetricUtils.GetState("CPU.Load", crit + 1)));
+        Check("普通指标阈值为正向（Crit > Warn）", crit > warn, warn + " / " + crit);
+
+        // 默认阈值下的典型取值（输出目录无 settings.json，读到的就是内置默认）
+        Check("CPU.Load 50 为正常", MetricUtils.GetState("CPU.Load", 50) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("CPU.Load", 50)));
+        Check("CPU.Load 70 为警告", MetricUtils.GetState("CPU.Load", 70) == MetricUtils.STATE_WARN, StateName(MetricUtils.GetState("CPU.Load", 70)));
+        Check("CPU.Load 90 为严重", MetricUtils.GetState("CPU.Load", 90) == MetricUtils.STATE_CRIT, StateName(MetricUtils.GetState("CPU.Load", 90)));
+        Check("MEM.Load 90 为严重", MetricUtils.GetState("MEM.Load", 90) == MetricUtils.STATE_CRIT, StateName(MetricUtils.GetState("MEM.Load", 90)));
+        Check("MEM.Load 50 为正常", MetricUtils.GetState("MEM.Load", 50) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("MEM.Load", 50)));
+
+        // 文本项没有阈值语义，任意数值都必须是正常色
+        Check("MEM.Committed 任意值为正常", MetricUtils.GetState("MEM.Committed", 0) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("MEM.Committed", 0)));
+        Check("MEM.Committed 极高值也为正常", MetricUtils.GetState("MEM.Committed", 999) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("MEM.Committed", 999)));
+        Check("MEM.Virtual 任意值为正常", MetricUtils.GetState("MEM.Virtual", 95) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("MEM.Virtual", 95)));
+        Check("BAT.Remain 任意值为正常", MetricUtils.GetState("BAT.Remain", 5) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("BAT.Remain", 5)));
+        Check("BAT.Wh 任意值为正常", MetricUtils.GetState("BAT.Wh", 100) == MetricUtils.STATE_SAFE, StateName(MetricUtils.GetState("BAT.Wh", 100)));
+    }
+
+    // =====================================================================
+    //  14. FPS 进度条仍按 RecordedMaxFps 归一，且落在 [0.05, 1.0]
+    // =====================================================================
+    private static void TestProgressValue()
+    {
+        double maxFps = Settings.Load().RecordedMaxFps;
+        if (maxFps < 1.0) maxFps = 1.0;
+
+        double p60 = MetricUtils.GetProgressValue("FPS", 60);
+        Check("FPS 60 进度落在 [0.05, 1.0]", p60 >= 0.05 && p60 <= 1.0, p60.ToString("F4", CultureInfo.InvariantCulture));
+        Check("FPS 60 进度按 RecordedMaxFps 归一", Near(p60, Math.Min(1.0, 60.0 / maxFps)), p60.ToString("F4", CultureInfo.InvariantCulture));
+        Check("FPS 200 进度封顶 1.0", Near(MetricUtils.GetProgressValue("FPS", 200), 1.0), MetricUtils.GetProgressValue("FPS", 200).ToString("F4", CultureInfo.InvariantCulture));
+        Check("FPS 0 进度不低于 0.05", MetricUtils.GetProgressValue("FPS", 0) >= 0.05, MetricUtils.GetProgressValue("FPS", 0).ToString("F4", CultureInfo.InvariantCulture));
+
+        // 文本项不画进度条，但统一修正后仍返回最小可见值 0.05
+        Check("MEM.Committed 进度为 0.05", Near(MetricUtils.GetProgressValue("MEM.Committed", 50), 0.05), MetricUtils.GetProgressValue("MEM.Committed", 50).ToString("F4", CultureInfo.InvariantCulture));
+        Check("BAT.Wh 进度为 0.05", Near(MetricUtils.GetProgressValue("BAT.Wh", 50), 0.05), MetricUtils.GetProgressValue("BAT.Wh", 50).ToString("F4", CultureInfo.InvariantCulture));
+    }
+
+    // =====================================================================
+    //  15. 未 Poll 时的占位符：读取不得抛异常
+    // =====================================================================
+    private static void TestUnpolledText()
+    {
+        TextMetrics.ResetCache();
+
+        string committed = SafeGetText(TextMetrics.KeyMemCommitted);
+        string virtualMem = SafeGetText(TextMetrics.KeyMemVirtual);
+        string remain = SafeGetText(TextMetrics.KeyBatRemain);
+        string wh = SafeGetText(TextMetrics.KeyBatWh);
+
+        Check("未 Poll 时 MEM.Committed 为占位符", committed == TextMetrics.EmptyText, "[" + committed + "]");
+        Check("未 Poll 时 MEM.Virtual 为占位符", virtualMem == TextMetrics.EmptyText, "[" + virtualMem + "]");
+        Check("未 Poll 时 BAT.Remain 为 --:--:--", remain == "--:--:--", remain);
+        Check("未 Poll 时 BAT.Wh 为占位符", wh == TextMetrics.EmptyText, "[" + wh + "]");
+
+        bool threw = committed.StartsWith("抛异常", StringComparison.Ordinal)
+            || virtualMem.StartsWith("抛异常", StringComparison.Ordinal)
+            || remain.StartsWith("抛异常", StringComparison.Ordinal)
+            || wh.StartsWith("抛异常", StringComparison.Ordinal);
+        Check("未 Poll 时读取不抛异常", !threw);
+
+        // 大小写混用也应读到同一个值；未知键返回占位符
+        Check("GetText 大小写不敏感", TextMetrics.GetText("bat.remain") == remain, TextMetrics.GetText("bat.remain"));
+        Check("未知键返回占位符", TextMetrics.GetText("CPU.Load") == TextMetrics.EmptyText, "[" + TextMetrics.GetText("CPU.Load") + "]");
+
+        // 复位幂等：连续两次 ResetCache 后结果一致
+        TextMetrics.ResetCache();
+        Check("ResetCache 幂等", TextMetrics.GetText(TextMetrics.KeyBatRemain) == "--:--:--", TextMetrics.GetText(TextMetrics.KeyBatRemain));
+    }
+
+    // =====================================================================
+    //  辅助方法
+    // =====================================================================
+
+    private static string SafeGetText(string key)
+    {
+        try
+        {
+            return TextMetrics.GetText(key);
+        }
+        catch (Exception ex)
+        {
+            // 返回带前缀的文本，让上面的断言失败并打印出异常类型
+            return "抛异常：" + ex.GetType().Name;
+        }
+    }
+
+    // 取 "18.4 / 32.0 GB" 里斜杠两侧的数值文本（去掉单位后缀），始终返回两段
+    private static string[] SplitNumericParts(string text, string unit)
+    {
+        int idx = text.IndexOf(unit, StringComparison.Ordinal);
+        string head = idx >= 0 ? text.Substring(0, idx) : text;
+        string[] raw = head.Split('/');
+
+        var parts = new string[2];
+        parts[0] = raw.Length > 0 ? raw[0].Trim() : "";
+        parts[1] = raw.Length > 1 ? raw[1].Trim() : "";
+        return parts;
+    }
+
+    private static double ParseNumber(string s)
+    {
+        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : double.NaN;
+    }
+
+    // 小数位数：没有小数点视为 0 位
+    private static int DecimalDigits(string part)
+    {
+        int dot = part.IndexOf('.');
+        if (dot < 0) return 0;
+
+        int count = 0;
+        for (int i = dot + 1; i < part.Length; i++)
+        {
+            if (char.IsDigit(part[i])) count++;
+        }
+        return count;
+    }
+
+    private static bool Near(double a, double b, double eps = 0.0005)
+    {
+        return Math.Abs(a - b) <= eps;
+    }
+
+    private static bool HasChinese(string s)
+    {
+        foreach (char c in s)
+        {
+            if (c >= 0x4E00 && c <= 0x9FFF) return true;
+        }
+        return false;
+    }
+
+    private static string StateName(int state)
+    {
+        if (state == MetricUtils.STATE_SAFE) return "SAFE";
+        if (state == MetricUtils.STATE_WARN) return "WARN";
+        if (state == MetricUtils.STATE_CRIT) return "CRIT";
+        return state.ToString();
+    }
+
+    private static void Check(string name, bool ok, string? actual = null)
+    {
+        _checks++;
+        if (!ok)
+        {
+            _failures++;
+            Console.WriteLine($"  [失败] {name}{(actual == null ? "" : "（实际：" + actual + "）")}");
+        }
+    }
+}

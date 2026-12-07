@@ -6,6 +6,49 @@ using System.Threading.Tasks;
 namespace LiteMonitor.src.SystemServices
 {
     /// <summary>
+    /// 一次系统内存状态快照（原始值，单位均为字节）。
+    /// <para>已提交内存 = TotalPageFileBytes - AvailPageFileBytes；虚拟内存已用 = TotalVirtualBytes - AvailVirtualBytes，
+    /// 减法由调用方完成，这里只提供原始值。</para>
+    /// </summary>
+    public readonly struct MemoryStatusSnapshot
+    {
+        /// <summary>物理内存总量（字节）</summary>
+        public readonly ulong TotalPhysBytes;
+        /// <summary>当前可用物理内存（字节）</summary>
+        public readonly ulong AvailPhysBytes;
+        /// <summary>提交上限 / 页面文件总量（字节），即 commit limit</summary>
+        public readonly ulong TotalPageFileBytes;
+        /// <summary>可提交余量（字节）</summary>
+        public readonly ulong AvailPageFileBytes;
+        /// <summary>虚拟内存总量（字节）</summary>
+        public readonly ulong TotalVirtualBytes;
+        /// <summary>可用虚拟内存（字节）</summary>
+        public readonly ulong AvailVirtualBytes;
+
+        public MemoryStatusSnapshot(ulong totalPhys, ulong availPhys, ulong totalPageFile, ulong availPageFile,
+            ulong totalVirtual, ulong availVirtual)
+        {
+            TotalPhysBytes = totalPhys;
+            AvailPhysBytes = availPhys;
+            TotalPageFileBytes = totalPageFile;
+            AvailPageFileBytes = availPageFile;
+            TotalVirtualBytes = totalVirtual;
+            AvailVirtualBytes = availVirtual;
+        }
+
+        /// <summary>
+        /// 快照是否可信：总量非零，且可用量不超过对应总量。
+        /// <para>读取失败得到 default 快照时各字段全为 0，此属性返回 false。</para>
+        /// </summary>
+        public bool IsValid =>
+            TotalPhysBytes > 0 &&
+            TotalPageFileBytes > 0 &&
+            TotalPageFileBytes >= AvailPageFileBytes &&
+            TotalVirtualBytes >= AvailVirtualBytes &&
+            TotalPhysBytes >= AvailPhysBytes;
+    }
+
+    /// <summary>
     /// Windows 性能计数器统一管理器
     /// <para>负责管理所有基于 System.Diagnostics.PerformanceCounter 的系统级监控指标。</para>
     /// <para>优势：比 LHM 更快、更准（尤其是 CPU 频率和内存占用），且不占用硬件总线。</para>
@@ -243,6 +286,34 @@ namespace LiteMonitor.src.SystemServices
                 return (load, usedGB);
             }
             return (null, null);
+        }
+
+        /// <summary>
+        /// 读取当前系统内存状态快照（物理内存 / 提交上限 / 虚拟内存）。
+        /// <para>每次调用都重新调用 GlobalMemoryStatusEx，不做长期缓存（调用频率约 1 秒一次，开销可忽略）。</para>
+        /// <para>不持有本类的任何锁，直接查询系统接口，不会阻塞其他监控线程。</para>
+        /// </summary>
+        /// <returns>读取成功返回有效快照；失败返回 default（IsValid == false），由上层决定回退策略。</returns>
+        public MemoryStatusSnapshot GetMemoryStatus()
+        {
+            try
+            {
+                MEMORYSTATUSEX status = new MEMORYSTATUSEX();
+                if (!GlobalMemoryStatusEx(status)) return default;
+
+                return new MemoryStatusSnapshot(
+                    status.ullTotalPhys,
+                    status.ullAvailPhys,
+                    status.ullTotalPageFile,
+                    status.ullAvailPageFile,
+                    status.ullTotalVirtual,
+                    status.ullAvailVirtual);
+            }
+            catch
+            {
+                // 精简系统或接口不可用时返回无效快照，不向上层抛异常
+                return default;
+            }
         }
 
         public float? GetDiskRead() => SafeRead(_diskReadCounter);

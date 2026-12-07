@@ -116,6 +116,12 @@ namespace LiteMonitor
         public int MainFormDoubleClickAction { get; set; } = 0;
         public int TaskbarDoubleClickAction { get; set; } = 0;
 
+        // ★★★ [新增] 电池文本项显示开关 ★★★
+        // 两个开关只控制 BAT.Remain / BAT.Wh 是否出现在面板，默认关闭；
+        // 老配置缺这两个键时按 false（关闭）处理，不影响已有显示。
+        public bool BatteryShowRemain { get; set; } = false;
+        public bool BatteryShowWh { get; set; } = false;
+
         // 内存/显存显示模式
         public int MemoryDisplayMode { get; set; } = 1;
 
@@ -211,6 +217,11 @@ namespace LiteMonitor
                 _instance.CpuCoreGradientStops = CpuCoreGradient.CreateDefault();
             }
 
+            // 电池文本项：两个开关只是 MonitorItems 可见性的便捷入口，
+            // 加载时必须以「显示项」页保存的可见性为准反推开关，
+            // 否则用户在显示项里手动勾选/取消会在下次启动被开关静默覆盖。
+            _instance.SyncBatteryTextSwitchesFromItems();
+
             return _instance;
         }
 
@@ -267,7 +278,8 @@ namespace LiteMonitor
                 CachedPropShortLabelKey = UIUtils.Intern("PROP.ShortLabel." + _key);
                 CachedItemsKey = UIUtils.Intern("Items." + _key);
 
-                if (_key == "MEM.Load" || _key == "MOBO.Temp" || _key == "DISK.Temp" || _key == "CASE.Fan"|| _key == "FPS") 
+                if (_key == "MEM.Load" || _key == "MOBO.Temp" || _key == "DISK.Temp" || _key == "CASE.Fan"|| _key == "FPS"
+                    || _key == TextMetrics.KeyMemCommitted || _key == TextMetrics.KeyMemVirtual) 
                     CachedUIGroup = "HOST"; 
                 else if (_key.StartsWith("DASH."))
                 {
@@ -332,7 +344,9 @@ namespace LiteMonitor
                     Key == "MOBO.Temp" || 
                     Key == "DISK.Temp" || 
                     Key == "CASE.Fan"|| 
-                    Key == "FPS") 
+                    Key == "FPS" ||
+                    Key == TextMetrics.KeyMemCommitted ||
+                    Key == TextMetrics.KeyMemVirtual) 
                 { 
                     return "HOST"; 
                 } 
@@ -356,6 +370,9 @@ namespace LiteMonitor
         public ValueRange NetDownMB { get; set; } = new ValueRange { Warn = 2, Crit = 8 };
         public ValueRange DataUpMB { get; set; } = new ValueRange { Warn = 512, Crit = 1024 };
         public ValueRange DataDownMB { get; set; } = new ValueRange { Warn = 2048, Crit = 5096 };
+
+        /// <summary>FPS 反向阈值：低于 Crit 判红、低于 Warn 判黄（越高越好）。</summary>
+        public ValueRange Fps { get; set; } = new ValueRange { Warn = 45, Crit = 30 };
     }
 
     public class ValueRange

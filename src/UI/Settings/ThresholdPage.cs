@@ -49,6 +49,11 @@ namespace LiteMonitor.src.UI.SettingsPage
             grpHardware.AddThreshold(this, LanguageManager.T("Menu.HardwareLoad"), "%", Config.Thresholds.Load);
             grpHardware.AddThreshold(this, LanguageManager.T("Menu.HardwareTemp"), "°C", Config.Thresholds.Temp);
 
+            // [新增] FPS 反向阈值：帧率越高越好，低于临界值判红、低于警戒值判黄
+            // 注意与上面两项方向相反，因此单独加一行说明，避免误读。
+            grpHardware.AddThreshold(this, LanguageManager.T("Items.FPS"), "FPS", Config.Thresholds.Fps);
+            grpHardware.AddHint("FPS 与其他项相反：帧率低于临界值显示红色、低于警戒值显示黄色（数值越高越好）");
+
             AddGroupToPage(grpHardware);
 
             // === 3. Network & Disk ===

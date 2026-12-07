@@ -184,6 +184,9 @@ namespace LiteMonitor
 
                 // [4xx] HOST (MEM, FPS, MOBO, DISK Temp, CASE Fan)
                 new MonitorItemConfig { Key = "MEM.Load",  SortIndex = 401, VisibleInPanel = true, VisibleInTaskbar = true },
+                // [新增] 纯文本型内存项：已提交 / 虚拟内存，默认在面板显示、任务栏隐藏（文本较宽）
+                new MonitorItemConfig { Key = TextMetrics.KeyMemCommitted, SortIndex = 406, VisibleInPanel = true, VisibleInTaskbar = false },
+                new MonitorItemConfig { Key = TextMetrics.KeyMemVirtual,   SortIndex = 407, VisibleInPanel = true, VisibleInTaskbar = false },
                 new MonitorItemConfig { Key = "FPS",       SortIndex = 402, VisibleInPanel = false },
                 new MonitorItemConfig { Key = "MOBO.Temp", SortIndex = 403, VisibleInPanel = false },
                 new MonitorItemConfig { Key = "DISK.Temp", SortIndex = 404, VisibleInPanel = false },
@@ -194,6 +197,9 @@ namespace LiteMonitor
                 new MonitorItemConfig { Key = "BAT.Power",   SortIndex = 502, VisibleInPanel = false },
                 new MonitorItemConfig { Key = "BAT.Voltage", SortIndex = 503, VisibleInPanel = false },
                 new MonitorItemConfig { Key = "BAT.Current", SortIndex = 504, VisibleInPanel = false },
+                // [新增] 电池文本项：剩余可用时间 / 剩余容量，默认隐藏，勾选设置页开关后出现在面板
+                new MonitorItemConfig { Key = TextMetrics.KeyBatRemain, SortIndex = 505, VisibleInPanel = false, VisibleInTaskbar = false },
+                new MonitorItemConfig { Key = TextMetrics.KeyBatWh,     SortIndex = 506, VisibleInPanel = false, VisibleInTaskbar = false },
 
                 // [6xx] DISK IO
                 new MonitorItemConfig { Key = "DISK.Read", SortIndex = 601, VisibleInPanel = true },
@@ -448,6 +454,44 @@ namespace LiteMonitor
                 Inner = isSmall ? Settings.DEFAULT_TB_INNER_REGULAR : Settings.DEFAULT_TB_INNER_BOLD, 
                 VOff = Settings.DEFAULT_TB_VOFF 
             };
+        }
+
+        /// <summary>
+        /// 设置页的电池开关被点击后，把开关状态回写到两个电池文本项的可见性。
+        /// 只在用户主动勾选/取消时调用；配置加载时不要调用（改用 SyncBatteryTextSwitchesFromItems），
+        /// 以免覆盖用户在「显示项」页手动设置的可见性。
+        /// </summary>
+        public static void SyncBatteryTextVisibility(this Settings settings)
+        {
+            if (settings?.MonitorItems == null) return;
+            Apply(settings, TextMetrics.KeyBatRemain, settings.BatteryShowRemain);
+            Apply(settings, TextMetrics.KeyBatWh, settings.BatteryShowWh);
+
+            static void Apply(Settings s, string key, bool visible)
+            {
+                var item = s.MonitorItems.FirstOrDefault(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+                if (item == null) return;
+                item.VisibleInPanel = visible;
+                // 文本较宽，任务栏默认不显示；如需任务栏显示走设置页的显示项排序
+                if (!visible) item.VisibleInTaskbar = false;
+            }
+        }
+
+        /// <summary>
+        /// 配置加载后调用：以 MonitorItems 的可见性为准反推两个开关，保证设置页开关与实际显示一致。
+        /// 「显示项」页是可见性的唯一权威来源，开关只是它的快捷入口。
+        /// </summary>
+        public static void SyncBatteryTextSwitchesFromItems(this Settings settings)
+        {
+            if (settings?.MonitorItems == null) return;
+            settings.BatteryShowRemain = IsVisible(settings, TextMetrics.KeyBatRemain);
+            settings.BatteryShowWh = IsVisible(settings, TextMetrics.KeyBatWh);
+
+            static bool IsVisible(Settings s, string key)
+            {
+                var item = s.MonitorItems.FirstOrDefault(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+                return item != null && (item.VisibleInPanel || item.VisibleInTaskbar);
+            }
         }
 
         public static bool IsAnyEnabled(this Settings settings, string keyPrefix)

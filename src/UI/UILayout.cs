@@ -102,6 +102,10 @@ namespace LiteMonitor
                 List<MetricItem> buffer2Col = new List<MetricItem>();
                 int listRowH = (int)(rowH * 0.8); // 纯文本行高
 
+                // [新增] 记录最后一个条目是否已经"自带留白、不带尾部 ItemGap"
+                // 纯文本行(itemY += listRowH)末尾没有 Gap，用于修正组高度结算时多减的 ItemGap
+                bool lastRowHasNoGap = false;
+
                 // 辅助函数：清空双列缓冲区
                 void FlushBuffer()
                 {
@@ -136,8 +140,9 @@ namespace LiteMonitor
 
                 foreach (var it in g.Items)
                 {
-                    // 策略 A: 纯文本 (Dashboard 组) -> 独占一行
-                    if (isDashboard)
+                    // 策略 A: 纯文本 (Dashboard 组，以及文字型指标项) -> 独占一行
+                    // [新增] 文字型指标（内存提交/虚拟、电池剩余时间/容量）无论属于哪个组，都强制按纯文本排版，不画进度条
+                    if (isDashboard || TextMetrics.IsTextMetric(it.Key))
                     {
                         FlushBuffer(); // 先把之前的双列排完
 
@@ -148,12 +153,14 @@ namespace LiteMonitor
                         it.ValueRect = inner;
                         
                         itemY += listRowH; // 纯文本紧凑排列，不需要额外 Gap (因为自带留白)
+                        lastRowHasNoGap = true;
                     }
                     // 策略 B: 双列模式 (NET/DISK/DATA 且不是纯文本) -> 加入缓冲区
                     else if (isTwoColumnGroup)
                     {
                         buffer2Col.Add(it);
                         if (buffer2Col.Count >= 2) FlushBuffer();
+                        lastRowHasNoGap = false;
                     }
                     // 策略 C: 标准进度条 -> 独占一行
                     else
@@ -174,6 +181,7 @@ namespace LiteMonitor
                         it.BarRect = new Rectangle(inner.X, barY, inner.Width, barH);
 
                         itemY += rowH + _t.Layout.ItemGap;
+                        lastRowHasNoGap = false;
                     }
                 }
                 FlushBuffer(); // 收尾
@@ -184,7 +192,7 @@ namespace LiteMonitor
                 // [Fix] 移除最后一个条目多加的 ItemGap (仅针对非 Dashboard 组)
                 // 恢复 1.2.4 版本的紧凑布局： Padding - Items... - Padding
                 // 注意：双列模式(isTwoColumnGroup) 1.2.4 原本就保留了 Gap，这里也不移除
-                if (!isDashboard && !isTwoColumnGroup && contentHeight > 0)
+                if (!isDashboard && !isTwoColumnGroup && !lastRowHasNoGap && contentHeight > 0)
                 {
                     contentHeight -= _t.Layout.ItemGap;
                 }

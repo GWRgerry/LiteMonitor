@@ -5,6 +5,7 @@ namespace LiteMonitor.src.SystemServices
     /// <summary>
     /// 一次电池读取的结果。所有数值均为可选，读取不到的字段 Use HasXxx 判断。
     /// 功耗/电流符号约定与界面一致：插电（或充电）为正，放电为负。
+    /// 容量（Wh）字段单独用 HasRemainingWh / HasFullWh 判断，不参与 IsValid。
     /// </summary>
     public readonly struct BatteryReading
     {
@@ -20,8 +21,21 @@ namespace LiteMonitor.src.SystemServices
         public bool Charging { get; }
         public uint Tag { get; }
 
+        /// <summary>剩余容量（Wh）是否可用。</summary>
+        public bool HasRemainingWh { get; }
+
+        /// <summary>剩余容量（Wh）。仅在 HasRemainingWh 为 true 时有意义。</summary>
+        public float RemainingWh { get; }
+
+        /// <summary>满充容量（Wh）是否可用。</summary>
+        public bool HasFullWh { get; }
+
+        /// <summary>满充容量（Wh）。仅在 HasFullWh 为 true 时有意义。</summary>
+        public float FullWh { get; }
+
+        // 容量两个参数追加在末尾且可选，保持既有 7 参调用点不用修改。
         public BatteryReading(float? percent, float? powerWatts, float? voltageVolts, float? currentAmps,
-            bool acOnline, bool charging, uint tag)
+            bool acOnline, bool charging, uint tag, float? remainingWh = null, float? fullWh = null)
         {
             HasPercent = percent.HasValue;
             Percent = percent ?? 0f;
@@ -34,6 +48,10 @@ namespace LiteMonitor.src.SystemServices
             AcOnline = acOnline;
             Charging = charging;
             Tag = tag;
+            RemainingWh = remainingWh ?? 0f;
+            HasRemainingWh = RemainingWh > 0f;
+            FullWh = fullWh ?? 0f;
+            HasFullWh = FullWh > 0f;
         }
 
         public bool IsValid => HasPercent || HasPower || HasVoltage || HasCurrent;
@@ -169,6 +187,7 @@ namespace LiteMonitor.src.SystemServices
 
         /// <summary>
         /// 由设备状态构造读数（纯函数，便于测试）。插电/充电时功耗为正，放电时为负。
+        /// 另外透传剩余容量与满充容量（Wh），供上层的剩余容量/可用时间显示项使用。
         /// </summary>
         public static BatteryReading BuildReading(BatteryDeviceStatus status, BatteryDeviceInfo info, uint tag)
         {
@@ -189,7 +208,85 @@ namespace LiteMonitor.src.SystemServices
                 ? power.Value / voltage.Value
                 : (float?)null;
 
-            return new BatteryReading(percent, power, voltage, current, online, charging, tag);
+            // 容量透传：未知标记（0xFFFFFFFF）或 0 视为不可用，避免上层画出 0Wh / 0 秒的假值
+            float? remainingWh = ToWattHours(status.RemainingCapacityMWh, status.IsCapacityUnknown);
+            float? fullWh = ToWattHours(info.FullChargedCapacityMWh, false);
+
+            return new BatteryReading(percent, power, voltage, current, online, charging, tag, remainingWh, fullWh);
+        }
+
+        /// <summary>
+        /// 毫瓦时转瓦时；未知标记或 0 返回 null（纯函数）。
+        /// </summary>
+        private static float? ToWattHours(uint capacityMWh, bool unknown)
+        {
+            if (unknown || capacityMWh == 0 || capacityMWh == BatteryConstants.UnknownCapacity)
+                return null;
+
+            float wattHours = capacityMWh / 1000f;
+            if (float.IsNaN(wattHours) || float.IsInfinity(wattHours))
+                return null;
+            return wattHours;
+        }
+
+        /// <summary>
+        /// 估算剩余可用时间（秒），纯函数、无副作用、无 IO，便于回归测试。
+        /// 放电按「剩余容量 / 当前功耗」；插电充电按「(满充 - 剩余) / 充电功率」估算充满还需多久；
+        /// 插电且已充满返回 0。功耗不可用或过小（&lt; 0.5W）时无法估算，返回 null。
+        /// </summary>
+        public static double? EstimateRemainingSeconds(bool acOnline, bool charging,
+            float? remainingWh, float? fullWh, float? powerWatts)
+        {
+            // 功耗缺失或过小算不准
+            if (!powerWatts.HasValue)
+                return null;
+
+            double absPower = Math.Abs(powerWatts.Value);
+            if (absPower < 0.5)
+                return null;
+
+            double? seconds;
+            if (!acOnline)
+            {
+                // 放电：剩余容量 / 放电功率
+                if (!IsFiniteNonNegative(remainingWh))
+                    return null;
+                seconds = remainingWh.GetValueOrDefault() / absPower * 3600.0;
+            }
+            else if (charging)
+            {
+                // 插电充电：还剩「满充 - 剩余」要充，按充电功率换算
+                if (!IsFiniteNonNegative(remainingWh) || !IsFiniteNonNegative(fullWh))
+                    return null;
+
+                float full = fullWh.GetValueOrDefault();
+                float remaining = remainingWh.GetValueOrDefault();
+                if (full <= remaining)
+                    return null;
+                seconds = (full - remaining) / absPower * 3600.0;
+            }
+            else
+            {
+                // 插电但未充电：视为已充满
+                return 0.0;
+            }
+
+            // 上限保护：超过 100 小时视为脏数据
+            if (!seconds.HasValue || double.IsNaN(seconds.Value) || double.IsInfinity(seconds.Value))
+                return null;
+            if (seconds.Value > 360000.0)
+                return null;
+
+            return seconds.Value;
+        }
+
+        /// <summary>有值、有限且非负（纯函数，供估算前校验）。</summary>
+        private static bool IsFiniteNonNegative(float? value)
+        {
+            return value.HasValue
+                && !float.IsNaN(value.Value)
+                && !float.IsInfinity(value.Value)
+                && value.Value >= 0f;
         }
 
         /// <summary>电量百分比 = 剩余容量 / 满电容量，裁剪到 0-100；容量未知返回 null。</summary>
