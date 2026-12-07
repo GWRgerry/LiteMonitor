@@ -1,4 +1,5 @@
 using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -26,16 +27,18 @@ namespace LiteMonitor
 
         public int PanelWidth { get; private set; }
 
+        /// <summary>
+        /// 当前生效的 DPI 缩放（只读，供诊断与测试用）
+        /// </summary>
+        public float DpiScale => _dpiScale;
+
         public HorizontalLayout(Theme t, int initialWidth, LayoutMode mode, Settings? settings = null)
         {
             _t = t;
             _mode = mode;
             _settings = settings ?? Settings.Load();
 
-            using (var g = Graphics.FromHwnd(IntPtr.Zero))
-            {
-                _dpiScale = g.DpiX / 96f;
-            }
+            _dpiScale = ResolveDpiScale();
 
             _padding = t.Layout.Padding;
 
@@ -45,6 +48,44 @@ namespace LiteMonitor
                 _rowH = 0; // 任务栏模式稍后根据 taskbarHeight 决定
 
             PanelWidth = initialWidth;
+        }
+
+        /// <summary>
+        /// 解析本布局使用的 DPI 缩放。
+        /// 任务栏模式必须用任务栏窗口自身的 DPI：Graphics.FromHwnd(IntPtr.Zero) 取的是当前桌面前台 DC，
+        /// 远程桌面（Todesk 虚拟显示器）会话切换时会报 96，而任务栏实际是 120，
+        /// 导致列宽被反复按 0.8 倍（96/120）缩小。
+        /// 非任务栏模式保持原有逻辑不变。
+        /// </summary>
+        private float ResolveDpiScale()
+        {
+            if (_mode == LayoutMode.Taskbar)
+            {
+                try
+                {
+                    // GetTaskbarDpi 返回 96 表示取不到任务栏（含无任务栏），等价于 100% 缩放
+                    int taskbarDpi = TaskbarWinHelper.GetTaskbarDpi();
+                    if (taskbarDpi > 0) return taskbarDpi / 96f;
+                }
+                catch
+                {
+                    // 取任务栏 DPI 失败时退回下面的桌面 DC 逻辑
+                }
+            }
+
+            try
+            {
+                using (var g = Graphics.FromHwnd(IntPtr.Zero))
+                {
+                    float scale = g.DpiX / 96f;
+                    if (scale > 0f) return scale;
+                }
+            }
+            catch
+            {
+            }
+
+            return 1.0f;
         }
 
         /// <summary>

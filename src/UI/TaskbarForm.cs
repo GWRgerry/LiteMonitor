@@ -24,6 +24,27 @@ namespace LiteMonitor
         private ContextMenuStrip? _currentMenu;
         private DateTime _lastFindHandleTime = DateTime.MinValue;
         private string _lastLayoutSignature = "";
+
+        // [去抖] 待确认的布局签名与已连续出现的 tick 次数
+        // 布局签名单帧抖动（单位/文本长度瞬时变化）不应立刻重建面板，需连续 2 个 tick 稳定才重建
+        private string _pendingSignature = "";
+        private int _pendingCount;
+
+        // [去抖] 重建布局所需的最小稳定 tick 数
+        private const int LayoutSigStableTicks = 2;
+
+        // [保护] 上一次完成布局时的列数（Build 不会增删列，只能与上一次布局比较列数是否变化）
+        private int _lastBuildColCount;
+
+        // [自愈] 当前 layout 生效的 DPI 缩放。HorizontalLayout 只在构造时快照 DPI，
+        // 远程桌面（Todesk 虚拟显示器）会话切换会让任务栏 DPI 变化，
+        // 不重建 layout 就会一直沿用旧缩放，面板宽度再也回不来（必须重启软件）。
+        private float _layoutDpiScale;
+
+        // [自愈] 待确认的新 DPI 缩放与已连续观察到的 tick 次数（防止 DPI 读数的瞬态跳变触发反复重建）
+        private float _pendingDpiScale;
+        private int _pendingDpiCount;
+        private const int DpiStableTicks = 2;
         private readonly TaskbarTooltipHelper _tooltipHelper;
         
         // 公开属性
@@ -78,7 +99,13 @@ namespace LiteMonitor
         public void ReloadLayout()
         {
             _layout = new HorizontalLayout(ThemeManager.Current, 300, LayoutMode.Taskbar, _cfg);
+            _layoutDpiScale = _layout.DpiScale; // 记录本次生效的缩放，供 Tick 检测 DPI 变化
+            _pendingDpiScale = 0f;
+            _pendingDpiCount = 0;
             _lastLayoutSignature = ""; // 重置签名，强制重算
+            _pendingSignature = "";
+            _pendingCount = 0;
+            _lastBuildColCount = 0;
             _winHelper.ApplyLayeredStyle(_bizHelper.TransparentKey, _cfg.TaskbarClickThrough);
             _bizHelper.CheckTheme(true);
 
@@ -91,6 +118,7 @@ namespace LiteMonitor
             {
                 _layout.Build(_cols, _bizHelper.Height);
                 Width = _layout.PanelWidth;
+                _lastBuildColCount = _cols.Count; // 这里已按新宽度应用，列数基准同步更新
                 _bizHelper.UpdatePlacement(Width);
             }
             Invalidate();
@@ -169,6 +197,74 @@ namespace LiteMonitor
             }
         }
 
+        /// <summary>
+        /// [自愈] 任务栏 DPI 变化检测与布局重建。
+        /// HorizontalLayout 只在构造时快照 DPI；远程桌面（Todesk 虚拟显示器）会话切换会让任务栏 DPI
+        /// 在 96/120 之间切换，旧实现一直沿用旧缩放，面板宽度再也回不来（必须重启软件）。
+        /// 连续 DpiStableTicks 个 tick 都读到同一个新 DPI 才重建，避免瞬时读数引起反复重建。
+        /// 返回 true 表示本 tick 已重建并应用宽度，调用方应跳过本次 tick 的其余布局逻辑。
+        /// </summary>
+        private bool TryRelayoutOnDpiChange()
+        {
+            float current;
+            try
+            {
+                int dpi = TaskbarWinHelper.GetTaskbarDpi();
+                current = dpi > 0 ? dpi / 96f : 1.0f;
+            }
+            catch
+            {
+                return false;
+            }
+
+            // 首次或基准无效：直接记录，不做重建
+            if (_layoutDpiScale <= 0f)
+            {
+                _layoutDpiScale = current;
+                _pendingDpiScale = 0f;
+                _pendingDpiCount = 0;
+                return false;
+            }
+
+            // 与生效缩放一致：清空待确认状态
+            if (Math.Abs(current - _layoutDpiScale) < 0.01f)
+            {
+                _pendingDpiScale = 0f;
+                _pendingDpiCount = 0;
+                return false;
+            }
+
+            // 累计同一个新 DPI 的连续出现次数
+            if (Math.Abs(current - _pendingDpiScale) < 0.01f) _pendingDpiCount++;
+            else { _pendingDpiScale = current; _pendingDpiCount = 1; }
+
+            if (_pendingDpiCount < DpiStableTicks) return false;
+
+            // 确认变化：重建布局并立即应用新宽度（这是合法变化，不走突变保护）
+            UiWidthLog.Note($"任务栏 DPI 变化 {_layoutDpiScale:0.##} -> {current:0.##}，重建布局");
+
+            _layout = new HorizontalLayout(ThemeManager.Current, 300, LayoutMode.Taskbar, _cfg);
+            _layoutDpiScale = _layout.DpiScale;
+            _pendingDpiScale = 0f;
+            _pendingDpiCount = 0;
+            _lastLayoutSignature = "";
+            _pendingSignature = "";
+            _pendingCount = 0;
+            _lastBuildColCount = 0;
+
+            if (_cols != null && _cols.Count > 0)
+            {
+                _layout.Build(_cols, _bizHelper.Height);
+                Width = _layout.PanelWidth;
+                _lastBuildColCount = _cols.Count;
+                _lastLayoutSignature = _layout.GetLayoutSignature(_cols) + "_" + _bizHelper.Height;
+                _bizHelper.UpdatePlacement(Width);
+            }
+
+            Invalidate();
+            return true;
+        }
+
         private void Tick()
         {
             // [Fix] 周期性检查句柄，防止 Explorer 重启后句柄失效
@@ -193,7 +289,13 @@ namespace LiteMonitor
             _cols = nextCols; // 确认有效后再更新引用
 
             _bizHelper.UpdateTaskbarRect(); 
-            
+
+            // [自愈] 任务栏 DPI 变化检测。
+            // HorizontalLayout 在构造时快照 DPI，Todesk 虚拟显示器远程连接/断开会让任务栏 DPI 在 96/120 之间切换，
+            // 旧实现会一直沿用旧缩放（面板宽度再也回不去，必须重启软件）。
+            // 这里连续 DpiStableTicks 个 tick 都读到不同的 DPI 才重建布局，避免瞬时读数抖动引起反复重建。
+            if (TryRelayoutOnDpiChange()) return;
+
             // [Fix Part 2] 布局变更检测
             if (_bizHelper.IsVertical())
             {
@@ -203,6 +305,15 @@ namespace LiteMonitor
             }
             else
             {
+                // [保护] 从垂直模式切回水平模式时，宽度基准（垂直下是任务栏宽度）与列数基准都已失效，
+                // 重置去抖状态与列数记录，保证切回来的第一帧就能应用正确的面板宽度。
+                if (_lastLayoutSignature == "vertical")
+                {
+                    _pendingSignature = "";
+                    _pendingCount = 0;
+                    _lastBuildColCount = 0;
+                }
+
                 // [优化] 智能判断更新条件
                 // 1. 必须检查：如果列表是新生成的（坐标还没算过，Bounds为空），必须重算！
                 // 这解决了“主界面显隐导致任务栏消失”的问题
@@ -212,13 +323,58 @@ namespace LiteMonitor
                 string currentSig = _layout.GetLayoutSignature(_cols) + "_" + _bizHelper.Height;
                 bool isContentChanged = (currentSig != _lastLayoutSignature);
 
-                if (isUninitialized || isContentChanged)
+                // [去抖] 签名变化不立刻重建：同一新签名必须连续出现 LayoutSigStableTicks 个 tick 才认账，
+                // 这样单位切换、文本长度之类的单帧抖动不会每帧触发重建 + 重新定位。
+                // 首次布局（Bounds 为空）不走去抖，仍然立即重建。
+                bool isSignatureStable = false;
+                if (isContentChanged)
                 {
+                    if (currentSig == _pendingSignature)
+                    {
+                        _pendingCount++;
+                    }
+                    else
+                    {
+                        _pendingSignature = currentSig;
+                        _pendingCount = 1;
+                    }
+
+                    isSignatureStable = (_pendingCount >= LayoutSigStableTicks);
+                }
+                else
+                {
+                    // 签名回到已生效值，吊销待确认状态
+                    _pendingSignature = "";
+                    _pendingCount = 0;
+                }
+
+                if (isUninitialized || isSignatureStable)
+                {
+                    int oldWidth = Width;
+                    int colCount = _cols.Count;
+
                     _layout.Build(_cols, _bizHelper.Height);
-                    Width = _layout.PanelWidth;
+                    int newWidth = _layout.PanelWidth;
+
+                    // [保护] 列数没变却出现大幅宽度跳变（超过 max(60, 当前宽度/2)）时判为异常突变：
+                    // 远程桌面（Todesk 虚拟显示器）会话切换时测量基准会在 96/120 DPI 之间来回跳，
+                    // 直接应用会让面板反复收缩抖动。这里沿用旧宽度，不把异常宽度交给 UpdatePlacement。
+                    int jumpLimit = Math.Max(60, oldWidth / 2);
+                    if (!isUninitialized && oldWidth > 0
+                        && colCount == _lastBuildColCount
+                        && Math.Abs(newWidth - oldWidth) > jumpLimit)
+                    {
+                        UiWidthLog.Note($"宽度突变被忽略 old={oldWidth} new={newWidth} cols={colCount}");
+                    }
+                    else
+                    {
+                        Width = newWidth;
+                    }
+
                     Height = _bizHelper.Height;
                     
                     _lastLayoutSignature = currentSig;
+                    _lastBuildColCount = colCount;
                 }
             }
             
