@@ -73,4 +73,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 改行为前先读 `src/UI`、`src/System/HardwareServices`、`src/Core/Settings.cs` 相关代码，保持现有配置键兼容。
 - 电池指标（`BAT.*`）优先走 `BatteryService` 里的原生读取器 `BatteryReader`（句柄失效自动重枚举），LHM 传感器只作兜底；改这块时保持 `BatteryDevice` 的两种 `BATTERY_INFORMATION` 布局兼容与插电/放电符号约定。
 - 网页端自定义配置存在 `settings.json` 的 `WebUi` 节（`src/Core/WebUiConfig.cs`），整页模板占位符为 `FAVICON`、`AUTH_REQUIRED`、`WEBUI_JSON`；改内置页 `WebPageContent.IndexHtml` 时不要引入新的双花括号占位符以外的模板语法。
+- 任务栏布局的 DPI 必须与任务栏自身同源：`HorizontalLayout.ResolveDpiScale()` 在任务栏模式优先 `TaskbarWinHelper.GetTaskbarDpi()`（`GetDpiForWindow(Shell_TrayWnd)`），不要直接用 `Graphics.FromHwnd(IntPtr.Zero)` 的桌面 DC —— 远程桌面/虚拟显示器下两者会不一致，导致整窗宽度按比例（如 ×0.8）收缩。
+- 任务栏宽度变更要走稳定化：`TaskbarForm` 的布局签名需连续 2 tick 稳定才重建，宽度突变超过 `max(60, 旧宽/2)` 时先不应用；DPI 变化由 `TryRelayoutOnDpiChange()` 自动重建，不要求用户重启。异常写入 exe 同目录 `LiteMonitor_Ui.log`（`src/UI/Helpers/UiWidthLog.cs`，已限流）。
+- 文本类指标（`MEM.Committed`、`MEM.Virtual`、`BAT.Remain`、`BAT.Wh`）走 `src/Core/TextMetrics.cs`：`MetricUtils.GetType` 判为 `Text`，`TextValue` 由 `TextMetrics.GetText(key)` 提供且 `Value = null`，**不参与数值平滑与进度条**；新增此类键必须同时登记到 `InitDefaultItems`、`Keys` 数组与 9 份语言包，并确认 `UIGroup` 落点（`MEM.Committed`/`MEM.Virtual` 归 `HOST`）。
+- FPS 是**反向指标**：`MetricUtils.GetState` 中低于 `Thresholds.Fps.Crit` 判红、低于 `Warn` 判黄（默认 30/45），不要把它放回「自适应百分比越高越红」的分支。
+- 电池文本项的两个开关（`Settings.BatteryShowRemain`、`Settings.BatteryShowWh`）与可见性是双向同步的：改开关后调 `SyncBatteryTextVisibility()`，直接改 `VisibleInPanel` 后调 `SyncBatteryTextSwitchesFromItems()`，两边不要各写一套判断。
 - 任务栏「每核心 CPU 占用」条带（`src/UI/CpuCoreBarGeometry.cs` + `TaskbarRenderer.DrawCpuCores`）：条带是**合成列**（`Key = CPU.Cores`），不写回 `MonitorItems`，因此不要试图用 `MonitorItemConfig` 或标准键白名单去配置它；开关是 `Settings.TaskbarShowCpuCores`（默认 true）。几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。
