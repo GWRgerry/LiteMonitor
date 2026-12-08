@@ -91,7 +91,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
   `Settings` 是单例，改完保存后下一轮读取即生效，不需要重启程序或网页服务。
 - 网页端过渡时长是 CSS 变量 `--t-bg` / `--t-ring` / `--t-bar`，由 `syncTransitionTiming()` 按实测推送间隔动态设置；
   改过渡效果时改这两个变量或函数，不要再写死 `transition: ... 0.4s` 这类固定时长。
-- 进度条是否显示只有一处判定：`src/Core/BarVisibility.cs`。`ShouldDrawBar(key)` 按 `MetricUtils.GetType` 分类——`Percent`/`Memory`/`Temperature`/`Frequency`/`Power`/`RPM`/`Voltage`/`Current`/`FPS` 画条；`Text` 仅在 `TextMetrics.GetUsageRatio` 有值时才画；`DataSpeed`/`DataSize`/`Unknown`（`NET.*`、`DISK.Read/Write`、`DATA.*`）**没有天然上限，不画条**。
+- 进度条是否显示只有一处判定：`src/Core/BarVisibility.cs`。`ShouldDrawBar(key)` 按 `MetricUtils.GetType` 分类——`Percent`/`Memory`/`Temperature`/`Frequency`/`Power`/`RPM`/`Voltage`/`Current`/`FPS` 画条；`Text` 仅在 `TextMetrics.GetUsageRatio` 有值时才画（目前只有 `MEM.Committed`/`MEM.Virtual` 有真实比例，`BAT.Remain`/`BAT.Wh` 无比例、不画）；`DataSpeed`/`DataSize`/`Unknown`（`NET.*`、`DISK.Read/Write`、`DATA.*`）**没有天然上限，不画条**。
   桌面端 `UILayout`（布局层留空 `BarRect`）与 `UIRenderer.DrawStandardItem`（渲染层二次确认）、网页端 `LiteWebServer` 的 `bar` 字段与 `WebPageContent` 的进度条元素都走这同一个判定，不要在任何一端另写规则；网页端 `pct = -1` 表示无条。
 - `MetricUtils.GetProgressValue` **不要加回 `Math.Max(0.05, ...)` 之类的视觉下限**：0 必须显示成 0，否则文本项/零负载会出现假进度。
 - 上限自动学习与手动锁定：`SettingsHelper.UpdateMaxRecord` 是唯一入口（5 个调用点全在硬件处理层），它先判 `IsMaxLearningEnabled()`（`Settings.MaxLearnEnabled`，默认 true）与 `IsMaxLocked(key)`（`Settings.LockedMaxKeys`），再按 key 上调 `RecordedMax*`。电压/电流/电池功率的上限也已改成可学习、可手填（`RecordedMaxCpuVoltage`/`RecordedMaxBatPower`/`RecordedMaxBatVoltage`/`RecordedMaxBatCurrent`），不要再写死常量。设置页「硬件参数校准」里每项右侧的锁定按钮通过 `SetMaxLocked` 落库。
