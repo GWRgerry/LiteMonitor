@@ -243,24 +243,98 @@ namespace LiteMonitor.src.UI.SettingsPage
             var group = new LiteSettingsGroup(LanguageManager.T("Menu.Calibration"));
             string suffix = " (" + LanguageManager.T("Menu.MaxLimits") + ")";
 
-            void AddCalib(string key, string unit, Func<float> get, Action<float> set)
+            // 上限学习总开关：关闭后所有上限都不再被硬件峰值自动改写，
+            // 进度条的分母就固定在下面填写的值上。
+            var chkLearn = group.AddToggle(this,
+                "Menu.MaxLearn",
+                () => Config?.MaxLearnEnabled ?? true,
+                v => { if (Config != null) Config.MaxLearnEnabled = v; });
+
+            // 单行布局：左标签 | 输入框 | 锁定按钮。
+            // 手动改过数值即视为「锁定该项」，避免被高负载峰值覆盖；
+            // 只有在用户真实输入时（_suppress 为 false）才写锁定，避免回填触发。
+            void AddCalib(string key, string unit, string lockKey, Func<float> get, Action<float> set)
             {
-                var input = group.AddDouble(this, "RAW_TITLE_HACK", unit, 
-                    () => (int)(get?.Invoke() ?? 0),        
-                    v => set?.Invoke((float)(int)v)
-                );
-                if(input.Parent.Controls[0] is Label lbl) lbl.Text = LanguageManager.T(key) + suffix; 
+                var input = new LiteNumberInput(((int)(get?.Invoke() ?? 0)).ToString(), unit, "", 80);
+                input.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
+
+                bool suppress = false;
+                bool locked = Config?.IsMaxLocked(key) ?? false;
+
+                var btnLock = new LiteButton(locked ? LanguageManager.T("Menu.MaxLocked") : LanguageManager.T("Menu.MaxLock"), false)
+                {
+                    Size = UIUtils.S(new Size(58, 26))
+                };
+                void ApplyLockVisual()
+                {
+                    btnLock.Text = locked ? LanguageManager.T("Menu.MaxLocked") : LanguageManager.T("Menu.MaxLock");
+                    btnLock.ForeColor = locked ? UIColors.TextMain : UIColors.TextSub;
+                }
+                ApplyLockVisual();
+
+                input.Inner.TextChanged += (s, e) =>
+                {
+                    if (!double.TryParse(input.Inner.Text, out double val)) return;
+                    set?.Invoke((float)val);
+                    if (suppress) return;
+                    // 用户手动 입력 -> 锁定该项
+                    if (Config != null && !locked)
+                    {
+                        Config.SetMaxLocked(key, true);
+                        locked = true;
+                        ApplyLockVisual();
+                    }
+                };
+
+                btnLock.Click += (s, e) =>
+                {
+                    if (Config == null) return;
+                    locked = !locked;
+                    Config.SetMaxLocked(key, locked);
+                    ApplyLockVisual();
+                };
+
+                // 回填时不触发锁定
+                RegisterRefresh(() =>
+                {
+                    suppress = true;
+                    input.Inner.Text = ((int)(get?.Invoke() ?? 0)).ToString();
+                    locked = Config?.IsMaxLocked(key) ?? false;
+                    ApplyLockVisual();
+                    suppress = false;
+                });
+
+                var box = new FlowLayoutPanel
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    FlowDirection = FlowDirection.LeftToRight,
+                    WrapContents = false,
+                    BackColor = Color.Transparent,
+                    Padding = new Padding(0),
+                    Margin = new Padding(0)
+                };
+                input.Margin = UIUtils.S(new Padding(0, 0, 6, 0));
+                box.Controls.Add(input);
+                box.Controls.Add(btnLock);
+
+                var row = new LiteSettingsItem(LanguageManager.T(key) + suffix, box);
+                group.AddItem(row);
             }
-            
+
             group.AddHint(LanguageManager.T("Menu.CalibrationTip"));
-            AddCalib("Items.CPU.Power", "W",   () => Config?.RecordedMaxCpuPower ?? 100, v => { if(Config!=null) Config.RecordedMaxCpuPower = v; });
-            AddCalib("Items.CPU.Clock", "MHz", () => Config?.RecordedMaxCpuClock ?? 5000, v => { if(Config!=null) Config.RecordedMaxCpuClock = v; });
-            AddCalib("Items.GPU.Power", "W",   () => Config?.RecordedMaxGpuPower ?? 300, v => { if(Config!=null) Config.RecordedMaxGpuPower = v; });
-            AddCalib("Items.GPU.Clock", "MHz", () => Config?.RecordedMaxGpuClock ?? 2000, v => { if(Config!=null) Config.RecordedMaxGpuClock = v; });
-            AddCalib("Items.CPU.Fan",   "RPM", () => Config?.RecordedMaxCpuFan ?? 2000, v => { if(Config!=null) Config.RecordedMaxCpuFan = v; });
-            AddCalib("Items.CPU.Pump",  "RPM", () => Config?.RecordedMaxCpuPump ?? 2000, v => { if(Config!=null) Config.RecordedMaxCpuPump = v; });
-            AddCalib("Items.GPU.Fan",   "RPM", () => Config?.RecordedMaxGpuFan ?? 2000, v => { if(Config!=null) Config.RecordedMaxGpuFan = v; });
-            AddCalib("Items.CASE.Fan",  "RPM", () => Config?.RecordedMaxChassisFan ?? 2000, v => { if(Config!=null) Config.RecordedMaxChassisFan = v; });
+            AddCalib("Items.CPU.Power",   "W",   "CPU.Power",   () => Config?.RecordedMaxCpuPower ?? 100,  v => { if(Config!=null) Config.RecordedMaxCpuPower = v; });
+            AddCalib("Items.CPU.Clock",   "MHz", "CPU.Clock",   () => Config?.RecordedMaxCpuClock ?? 5000, v => { if(Config!=null) Config.RecordedMaxCpuClock = v; });
+            AddCalib("Items.CPU.Voltage", "V",   "CPU.Voltage", () => Config?.RecordedMaxCpuVoltage ?? 1.6f, v => { if(Config!=null) Config.RecordedMaxCpuVoltage = v; });
+            AddCalib("Items.GPU.Power",   "W",   "GPU.Power",   () => Config?.RecordedMaxGpuPower ?? 300,  v => { if(Config!=null) Config.RecordedMaxGpuPower = v; });
+            AddCalib("Items.GPU.Clock",   "MHz", "GPU.Clock",   () => Config?.RecordedMaxGpuClock ?? 2000, v => { if(Config!=null) Config.RecordedMaxGpuClock = v; });
+            AddCalib("Items.CPU.Fan",     "RPM", "CPU.Fan",     () => Config?.RecordedMaxCpuFan ?? 2000,   v => { if(Config!=null) Config.RecordedMaxCpuFan = v; });
+            AddCalib("Items.CPU.Pump",    "RPM", "CPU.Pump",    () => Config?.RecordedMaxCpuPump ?? 2000,  v => { if(Config!=null) Config.RecordedMaxCpuPump = v; });
+            AddCalib("Items.GPU.Fan",     "RPM", "GPU.Fan",     () => Config?.RecordedMaxGpuFan ?? 2000,   v => { if(Config!=null) Config.RecordedMaxGpuFan = v; });
+            AddCalib("Items.CASE.Fan",    "RPM", "CASE.Fan",    () => Config?.RecordedMaxChassisFan ?? 2000, v => { if(Config!=null) Config.RecordedMaxChassisFan = v; });
+            AddCalib("Items.BAT.Power",   "W",   "BAT.Power",   () => Config?.RecordedMaxBatPower ?? 100,  v => { if(Config!=null) Config.RecordedMaxBatPower = v; });
+            AddCalib("Items.BAT.Voltage", "V",   "BAT.Voltage", () => Config?.RecordedMaxBatVoltage ?? 20, v => { if(Config!=null) Config.RecordedMaxBatVoltage = v; });
+            AddCalib("Items.BAT.Current", "A",   "BAT.Current", () => Config?.RecordedMaxBatCurrent ?? 5,  v => { if(Config!=null) Config.RecordedMaxBatCurrent = v; });
 
             AddGroupToPage(group);
         }

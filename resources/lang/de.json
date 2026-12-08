@@ -227,6 +227,9 @@
     "Calibration": "Kalibrier.",
     "MaxLimits": "Max Wert",
     "CalibrationTip": "⚠️Definiert 100% der Balken. Leer = Auto-Lernen.",
+    "MaxLearn": "Maximalwerte automatisch lernen",
+    "MaxLock": "Sperren",
+    "MaxLocked": "Gesperrt",
 
     "HardwareSettings": "Quelle",
     "DiskSource": "Disk",

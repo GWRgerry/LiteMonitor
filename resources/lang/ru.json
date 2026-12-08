@@ -227,6 +227,9 @@
     "Calibration": "Калибровка",
     "MaxLimits": "Максимум",
     "CalibrationTip": "⚠️Задает 100% для шкал. Пусто = Авто.",
+    "MaxLearn": "Автоматически изучать пределы",
+    "MaxLock": "Заблокировать",
+    "MaxLocked": "Заблокировано",
 
     "HardwareSettings": "Источник",
     "DiskSource": "Диск",

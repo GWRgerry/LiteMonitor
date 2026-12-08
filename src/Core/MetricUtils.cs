@@ -440,9 +440,12 @@ namespace LiteMonitor.src.Core
             // 2. 负值处理 (充电状态) - 统一返回 1.0 (满条)，颜色由状态决定
             if (rawPct < 0) rawPct = Math.Abs(rawPct);
 
-            // 3. 视觉修正：限制在 [0.05, 1.0] 之间
-            // 确保即使数值很小也能看到一条细线
-            return Math.Max(0.05, Math.Min(1.0, rawPct));
+            // 3. 归一化到 [0.0, 1.0]。
+            // 注意：这里不再使用 Math.Max(0.05, ...) 的「视觉下限」。
+            // 5% 下限会把 0 值抬成 5%，让「0 占用 / 0 功率」看起来仍有负载，
+            // 与真实读数矛盾；需要不画条的指标由 BarVisibilityShouldDraw 统一过滤。
+            if (double.IsNaN(rawPct) || double.IsInfinity(rawPct)) return 0.0;
+            return Math.Min(1.0, Math.Max(0.0, rawPct));
         }
 
         public static double GetAdaptivePercentage(string key, double val)
@@ -459,10 +462,10 @@ namespace LiteMonitor.src.Core
             else if (key == "CASE.Fan") max = cfg.RecordedMaxChassisFan;
             else if (key == "GPU.Fan") max = cfg.RecordedMaxGpuFan;
             else if (key == "FPS") max = cfg.RecordedMaxFps;
-            else if (key == "CPU.Voltage") max = 1.6f;
-            else if (key == "BAT.Power") max = 100f;
-            else if (key == "BAT.Voltage") max = 20f;
-            else if (key == "BAT.Current") max = 5f;
+            else if (key == "CPU.Voltage") max = cfg.RecordedMaxCpuVoltage;
+            else if (key == "BAT.Power") max = cfg.RecordedMaxBatPower;
+            else if (key == "BAT.Voltage") max = cfg.RecordedMaxBatVoltage;
+            else if (key == "BAT.Current") max = cfg.RecordedMaxBatCurrent;
 
             if (max < 1) max = 1;
             double pct = val / max;

@@ -229,6 +229,9 @@
     "Calibration": "Calibration",
     "MaxLimits": "Max Value",
     "CalibrationTip": "⚠️Define hardware limits for accurate bars. Empty = Auto-learn.",
+    "MaxLearn": "Learn max limits automatically",
+    "MaxLock": "Lock",
+    "MaxLocked": "Locked",
 
     "HardwareSettings": "Source",
     "DiskSource": "Disk",

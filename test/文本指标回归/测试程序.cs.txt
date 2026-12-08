@@ -32,6 +32,8 @@ internal static class Program
         TestFpsState();
         TestLoadState();
         TestProgressValue();
+        TestBarVisibility();
+        TestMaxLimitLearning();
         TestUnpolledText();
 
         Console.WriteLine();
@@ -515,7 +517,7 @@ internal static class Program
     }
 
     // =====================================================================
-    //  14. FPS 进度条仍按 RecordedMaxFps 归一，且落在 [0.05, 1.0]
+    //  14. 进度值归一：0 就是 0（不再有 5% 视觉假下限），文本项恒为 0
     // =====================================================================
     private static void TestProgressValue()
     {
@@ -523,14 +525,111 @@ internal static class Program
         if (maxFps < 1.0) maxFps = 1.0;
 
         double p60 = MetricUtils.GetProgressValue("FPS", 60);
-        Check("FPS 60 进度落在 [0.05, 1.0]", p60 >= 0.05 && p60 <= 1.0, p60.ToString("F4", CultureInfo.InvariantCulture));
+        Check("FPS 60 进度落在 [0, 1.0]", p60 >= 0.0 && p60 <= 1.0, p60.ToString("F4", CultureInfo.InvariantCulture));
         Check("FPS 60 进度按 RecordedMaxFps 归一", Near(p60, Math.Min(1.0, 60.0 / maxFps)), p60.ToString("F4", CultureInfo.InvariantCulture));
         Check("FPS 200 进度封顶 1.0", Near(MetricUtils.GetProgressValue("FPS", 200), 1.0), MetricUtils.GetProgressValue("FPS", 200).ToString("F4", CultureInfo.InvariantCulture));
-        Check("FPS 0 进度不低于 0.05", MetricUtils.GetProgressValue("FPS", 0) >= 0.05, MetricUtils.GetProgressValue("FPS", 0).ToString("F4", CultureInfo.InvariantCulture));
+        // 关键回归：去掉 5% 假下限后，0 必须是 0，不能再画出一条假进度
+        Check("FPS 0 进度为 0", Near(MetricUtils.GetProgressValue("FPS", 0), 0.0), MetricUtils.GetProgressValue("FPS", 0).ToString("F4", CultureInfo.InvariantCulture));
+        Check("CPU.Load 0 进度为 0", Near(MetricUtils.GetProgressValue("CPU.Load", 0), 0.0), MetricUtils.GetProgressValue("CPU.Load", 0).ToString("F4", CultureInfo.InvariantCulture));
+        Check("CPU.Load 50 进度为 0.5", Near(MetricUtils.GetProgressValue("CPU.Load", 50), 0.5), MetricUtils.GetProgressValue("CPU.Load", 50).ToString("F4", CultureInfo.InvariantCulture));
 
-        // 文本项不画进度条，但统一修正后仍返回最小可见值 0.05
-        Check("MEM.Committed 进度为 0.05", Near(MetricUtils.GetProgressValue("MEM.Committed", 50), 0.05), MetricUtils.GetProgressValue("MEM.Committed", 50).ToString("F4", CultureInfo.InvariantCulture));
-        Check("BAT.Wh 进度为 0.05", Near(MetricUtils.GetProgressValue("BAT.Wh", 50), 0.05), MetricUtils.GetProgressValue("BAT.Wh", 50).ToString("F4", CultureInfo.InvariantCulture));
+        // 文本项不画进度条，进度值恒为 0
+        Check("MEM.Committed 进度为 0", Near(MetricUtils.GetProgressValue("MEM.Committed", 50), 0.0), MetricUtils.GetProgressValue("MEM.Committed", 50).ToString("F4", CultureInfo.InvariantCulture));
+        Check("BAT.Wh 进度为 0", Near(MetricUtils.GetProgressValue("BAT.Wh", 50), 0.0), MetricUtils.GetProgressValue("BAT.Wh", 50).ToString("F4", CultureInfo.InvariantCulture));
+    }
+
+    // =====================================================================
+    //  14b. BarVisibility：哪些指标该画进度条（桌面端与网页端共用同一判定）
+    // =====================================================================
+    private static void TestBarVisibility()
+    {
+        // 有天然比例语义的指标必须画条
+        Check("CPU.Load 画条", BarVisibility.ShouldDrawBar("CPU.Load"));
+        Check("MEM.Load 画条", BarVisibility.ShouldDrawBar("MEM.Load"));
+        Check("CPU.Temp 画条", BarVisibility.ShouldDrawBar("CPU.Temp"));
+        Check("CPU.Power 画条", BarVisibility.ShouldDrawBar("CPU.Power"));
+        Check("CPU.Clock 画条", BarVisibility.ShouldDrawBar("CPU.Clock"));
+        Check("CPU.Voltage 画条", BarVisibility.ShouldDrawBar("CPU.Voltage"));
+        Check("CPU.Fan 画条", BarVisibility.ShouldDrawBar("CPU.Fan"));
+        Check("FPS 画条", BarVisibility.ShouldDrawBar("FPS"));
+        Check("BAT.Percent 画条", BarVisibility.ShouldDrawBar("BAT.Percent"));
+
+        // 无上限的流量/容量类不画条（原来恒满条的根因）
+        Check("NET.Up 不画条", !BarVisibility.ShouldDrawBar("NET.Up"));
+        Check("NET.Down 不画条", !BarVisibility.ShouldDrawBar("NET.Down"));
+        Check("DISK.Read 不画条", !BarVisibility.ShouldDrawBar("DISK.Read"));
+        Check("DISK.Write 不画条", !BarVisibility.ShouldDrawBar("DISK.Write"));
+        Check("DATA.DayUp 不画条", !BarVisibility.ShouldDrawBar("DATA.DayUp"));
+        Check("DATA.DayDown 不画条", !BarVisibility.ShouldDrawBar("DATA.DayDown"));
+
+        // 文本项：只有拿得到真实「已用/总量」比例时才画条
+        Check("BAT.Remain 不画条", !BarVisibility.ShouldDrawBar("BAT.Remain"));
+        Check("未知键不画条", !BarVisibility.ShouldDrawBar("NOPE.Key"));
+        Check("空键不画条", !BarVisibility.ShouldDrawBar(null));
+
+        // TryGetBarPercent：不画条时必须返回 false
+        Check("NET.Up 无百分比", !BarVisibility.TryGetBarPercent("NET.Up", 1024, out _));
+        Check("BAT.Remain 无百分比", !BarVisibility.TryGetBarPercent("BAT.Remain", 3600, out _));
+        if (BarVisibility.TryGetBarPercent("CPU.Load", 50, out double loadPct))
+            Check("CPU.Load 50 百分比为 0.5", Near(loadPct, 0.5), loadPct.ToString("F4", CultureInfo.InvariantCulture));
+        else
+            Check("CPU.Load 应有百分比", false);
+    }
+
+    // =====================================================================
+    //  14c. 上限学习开关与锁定
+    // =====================================================================
+    private static void TestMaxLimitLearning()
+    {
+        var cfg = new Settings();
+        cfg.RecordedMaxCpuPower = 45f;
+        cfg.MaxLearnEnabled = true;
+        // 借 30 秒自动保存节流窗口，避免回归过程真的改写输出目录里的 settings.json
+        cfg.LastAutoSaveTime = DateTime.Now;
+
+        // 默认未锁定，学习生效
+        Check("默认不锁定", !cfg.IsMaxLocked("CPU.Power"));
+        Check("默认开启学习", cfg.IsMaxLearningEnabled());
+        cfg.UpdateMaxRecord("CPU.Power", 60f);
+        Check("开启学习时上限上调", Near(cfg.RecordedMaxCpuPower, 60.0), cfg.RecordedMaxCpuPower.ToString("F1", CultureInfo.InvariantCulture));
+
+        // 锁定后不再被覆盖
+        cfg.SetMaxLocked("CPU.Power", true);
+        Check("锁定后 IsMaxLocked 为真", cfg.IsMaxLocked("CPU.Power"));
+        cfg.UpdateMaxRecord("CPU.Power", 88f);
+        Check("锁定后上限不变", Near(cfg.RecordedMaxCpuPower, 60.0), cfg.RecordedMaxCpuPower.ToString("F1", CultureInfo.InvariantCulture));
+
+        // 解锁后恢复学习
+        cfg.SetMaxLocked("CPU.Power", false);
+        Check("解锁后 IsMaxLocked 为假", !cfg.IsMaxLocked("CPU.Power"));
+        cfg.UpdateMaxRecord("CPU.Power", 88f);
+        Check("解锁后上限上调", Near(cfg.RecordedMaxCpuPower, 88.0), cfg.RecordedMaxCpuPower.ToString("F1", CultureInfo.InvariantCulture));
+
+        // 总开关关闭后，任何键都不再学习
+        cfg.MaxLearnEnabled = false;
+        cfg.UpdateMaxRecord("CPU.Clock", 6000f);
+        Check("关闭学习后 CPU.Clock 不变", Near(cfg.RecordedMaxCpuClock, 4200.0), cfg.RecordedMaxCpuClock.ToString("F1", CultureInfo.InvariantCulture));
+
+        // 新增的电压/电流/电池上限也能被学习，并有合理熔断
+        var cfg2 = new Settings();
+        cfg2.MaxLearnEnabled = true;
+        cfg2.LastAutoSaveTime = DateTime.Now;
+        // 学习只会上调，所以测试值必须高于内置默认（1.6V / 5A / 100W）
+        cfg2.UpdateMaxRecord("CPU.Voltage", 1.85f);
+        Check("CPU.Voltage 学习生效", Near(cfg2.RecordedMaxCpuVoltage, 1.85), cfg2.RecordedMaxCpuVoltage.ToString("F2", CultureInfo.InvariantCulture));
+        cfg2.UpdateMaxRecord("CPU.Voltage", 500f);
+        Check("CPU.Voltage 超熔断值不改", Near(cfg2.RecordedMaxCpuVoltage, 1.85), cfg2.RecordedMaxCpuVoltage.ToString("F2", CultureInfo.InvariantCulture));
+        cfg2.UpdateMaxRecord("BAT.Current", 7.5f);
+        Check("BAT.Current 学习生效", Near(cfg2.RecordedMaxBatCurrent, 7.5), cfg2.RecordedMaxBatCurrent.ToString("F2", CultureInfo.InvariantCulture));
+        cfg2.UpdateMaxRecord("BAT.Power", 130f);
+        Check("BAT.Power 学习生效", Near(cfg2.RecordedMaxBatPower, 130.0), cfg2.RecordedMaxBatPower.ToString("F1", CultureInfo.InvariantCulture));
+
+        // 非法值一律忽略
+        float before = cfg2.RecordedMaxBatPower;
+        cfg2.UpdateMaxRecord("BAT.Power", 0f);
+        cfg2.UpdateMaxRecord("BAT.Power", float.NaN);
+        cfg2.UpdateMaxRecord("BAT.Power", -5f);
+        Check("非法值不改变上限", Near(cfg2.RecordedMaxBatPower, before), cfg2.RecordedMaxBatPower.ToString("F1", CultureInfo.InvariantCulture));
     }
 
     // =====================================================================

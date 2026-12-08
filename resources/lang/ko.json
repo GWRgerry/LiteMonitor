@@ -227,6 +227,9 @@
     "Calibration": "보정",
     "MaxLimits": "최대값",
     "CalibrationTip": "⚠️정확한 바 표시를 위해 하드웨어 최대값을 입력하세요. 비우면 자동 학습.",
+    "MaxLearn": "최대값 자동 학습",
+    "MaxLock": "잠금",
+    "MaxLocked": "잠김",
 
     "HardwareSettings": "하드웨어 소스",
     "DiskSource": "디스크",

@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿using LiteMonitor.src.Core;
+﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿using LiteMonitor.src.Core;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -140,9 +140,10 @@ namespace LiteMonitor
 
                 foreach (var it in g.Items)
                 {
-                    // 策略 A: 纯文本 (Dashboard 组，以及文字型指标项) -> 独占一行
-                    // [新增] 文字型指标（内存提交/虚拟、电池剩余时间/容量）无论属于哪个组，都强制按纯文本排版，不画进度条
-                    if (isDashboard || TextMetrics.IsTextMetric(it.Key))
+                    // 策略 A: 纯文本 (Dashboard 组，以及不画进度条的指标项) -> 独占一行
+                    // 是否画条统一由 BarVisibility 判定：文本型指标只有「已用/总量」真有比例时（MEM.Committed / MEM.Virtual）
+                    // 才保留标准行画条；BAT.Remain / BAT.Wh 与流量类（NET/DISK/DATA）无上限语义，按纯文本排。
+                    if (isDashboard || !BarVisibility.ShouldDrawBar(it.Key))
                     {
                         FlushBuffer(); // 先把之前的双列排完
 

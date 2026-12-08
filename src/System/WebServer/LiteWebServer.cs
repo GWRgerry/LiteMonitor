@@ -187,6 +187,8 @@ namespace LiteMonitor.src.WebServer
                 double pct = 0;
                 int status = 0;
                 bool isPrimary = false;
+                // 是否为本行输出进度条。-1 表示不画条（网页端不会创建进度条元素）。
+                bool hasBar = false;
 
                 if (item.Key.StartsWith("DASH."))
                 {
@@ -204,15 +206,24 @@ namespace LiteMonitor.src.WebServer
                     string unitKey = !string.IsNullOrEmpty(item.CachedDashUnitKey) ? item.CachedDashUnitKey : dashKey + ".Unit";
                     string unitStr = InfoService.Instance.GetValue(unitKey);
                     if (!string.IsNullOrEmpty(unitStr)) unit = unitStr;
+
+                    // DASH 插件项只提供文本与颜色，没有比例语义 -> 不画进度条
+                    hasBar = false;
+                    pct = -1.0;
                 }
                 else if (TextMetrics.IsTextMetric(item.Key))
                 {
                     // 纯文本型指标（虚拟内存/已提交、电池剩余时间/容量）：直接输出 TextMetrics 的完整文本，
-                    // 没有百分比与阈值语义，不能在下面按时跳过（它们的 Value 恒为 null）
+                    // 没有百分比与阈值语义，不能在下面按时跳过（它们的 Value 恒为 null）。
+                    // 进度条：只有「已用 / 总量」真有比例的（内存两项）才给 pct，其余用 -1 表示不画条，
+                    // 与桌面端 BarVisibility 的判定完全一致。
                     valStr = TextMetrics.GetText(item.Key);
                     unit = "";
-                    pct = 0;
                     status = 0;
+
+                    var usage = TextMetrics.GetUsageRatio(item.Key);
+                    hasBar = usage.HasValue;
+                    pct = hasBar ? Math.Min(100.0, Math.Max(0.0, usage!.Value * 100.0)) : -1.0;
                 }
                 else
                 {
@@ -230,8 +241,11 @@ namespace LiteMonitor.src.WebServer
                         string calculatedUnit = MetricUtils.GetUnitStr(item.Key, val.Value, MetricUtils.UnitContext.Panel);
                         unit = MetricUtils.GetDisplayUnit(item.Key, calculatedUnit, item.UnitPanel);
                         
-                        // GetProgressValue 返回 0.0-1.0，Web端通常需要 0-100
-                        pct = MetricUtils.GetProgressValue(item.Key, val.Value) * 100.0;
+                        // GetProgressValue 返回 0.0-1.0，Web端通常需要 0-100。
+                        // 只有 BarVisibility 判定该画条的指标才给百分比；其余（流量/数据量）用 -1，
+                        // 网页按 -1 不创建进度条元素，规则与桌面端一致。
+                        hasBar = BarVisibility.ShouldDrawBar(item.Key);
+                        pct = hasBar ? MetricUtils.GetProgressValue(item.Key, val.Value) * 100.0 : -1.0;
                         
                         // 状态判断 (0=Safe, 1=Warn, 2=Crit)
                         status = MetricUtils.GetState(item.Key, val.Value);
@@ -257,6 +271,8 @@ namespace LiteMonitor.src.WebServer
                 writer.WriteString("v", valStr);
                 writer.WriteString("u", unit);
                 writer.WriteNumber("pct", pct);
+                // hasBar=false 时前端不创建进度条元素；保留 pct 字段兼容旧模板
+                writer.WriteBoolean("bar", hasBar);
                 writer.WriteNumber("sts", status);
                 writer.WriteBoolean("primary", isPrimary);
                 writer.WriteEndObject();

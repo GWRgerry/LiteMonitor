@@ -923,12 +923,14 @@ namespace LiteMonitor.src.WebServer
                         let r = cObj.rows[item.k];
                         if (!r) {
                             const el = document.createElement('div');
+                            // 进度条只在服务端标记 bar=true 时创建，判定与桌面端 BarVisibility 一致：
+                            // 文本项（电池剩余时间/容量）与流量类（NET/DISK/DATA）没有上限语义，不建条。
                             el.innerHTML = `
                                 <div class='d-info'>
                                     <span class='d-lbl'>${item.n}</span>
                                     <div><span class='d-val-box'>--</span><span class='d-unit'></span></div>
                                 </div>
-                                <div class='d-bar-bg'><div class='d-bar-fill'></div></div>
+                                ${item.bar ? `<div class='d-bar-bg'><div class='d-bar-fill'></div></div>` : ''}
                             `;
                             cObj.cont.appendChild(el);
                             cObj.rows[item.k] = { 
@@ -942,7 +944,7 @@ namespace LiteMonitor.src.WebServer
                         r.el.className = `d-row is-${item.sts}`;
                         if (r.v.innerText !== item.v) r.v.innerText = item.v;
                         if (r.u.innerText !== item.u) r.u.innerText = item.u;
-                        r.b.style.width = Math.min(Math.max(item.pct, 0), 100) + '%';
+                        if (r.b) r.b.style.width = Math.min(Math.max(item.pct, 0), 100) + '%';
                     });
                 }
             });

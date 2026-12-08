@@ -128,7 +128,10 @@ namespace LiteMonitor
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             // Bar - 注意：这里调用的是 UIUtils.DrawBar，它现在已经使用了优化的画刷逻辑
-            UIUtils.DrawBar(g, it, t);
+            // 双重保险：布局层已按 BarVisibility 决定是否排成标准行，这里再确认一次，
+            // 避免其它调用方（插件项、合成列）把不该画条的指标排进 StandardBar。
+            if (BarVisibility.ShouldDrawBar(it.Key))
+                UIUtils.DrawBar(g, it, t);
         }
 
         /// <summary>

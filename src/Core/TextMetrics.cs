@@ -361,6 +361,32 @@ namespace LiteMonitor.src.Core
             return FormatBytesPair(usedBytes, totalBytes);
         }
 
+        /// <summary>
+        /// 文本项的「已用 / 总量」比例（0.0 - 1.0），仅对具备真实容量语义的键有意义。
+        /// 已提交 = 已提交 / 提交上限；虚拟内存 = 页面文件已用 / 页面文件总量。
+        /// 其余文本项（电池剩余时间 / 剩余容量）没有容量比例，返回 null，调用方不画进度条。
+        /// </summary>
+        public static double? GetUsageRatio(string key)
+        {
+            lock (_gate)
+            {
+                if (string.Equals(key, KeyMemCommitted, StringComparison.OrdinalIgnoreCase))
+                    return Ratio(_committedBytes, _commitLimitBytes);
+                if (string.Equals(key, KeyMemVirtual, StringComparison.OrdinalIgnoreCase))
+                    return Ratio(_virtualUsedBytes, _virtualTotalBytes);
+                return null;
+            }
+        }
+
+        private static double? Ratio(ulong used, ulong total)
+        {
+            if (total == 0) return null;
+            double r = (double)used / total;
+            if (double.IsNaN(r) || double.IsInfinity(r)) return null;
+            if (r < 0) r = 0;
+            return r > 1.0 ? 1.0 : r;
+        }
+
         private static string FormatBytesPair(ulong usedBytes, ulong totalBytes)
         {
             if (totalBytes == 0) return EmptyText;

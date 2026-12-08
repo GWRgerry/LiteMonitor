@@ -228,6 +228,9 @@
     "Calibration": "ハードウェア校正",
     "MaxLimits": "最大値",
     "CalibrationTip": "⚠️バー表示の基準となる最大値を設定。空欄で自動学習。",
+    "MaxLearn": "上限を自動学習",
+    "MaxLock": "ロック",
+    "MaxLocked": "ロック済み",
 
     "HardwareSettings": "ソース選択",
     "DiskSource": "ディスク",

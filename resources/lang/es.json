@@ -227,6 +227,9 @@
     "Calibration": "Calibración",
     "MaxLimits": "Máximos",
     "CalibrationTip": "⚠️Define el 100% de las barras. Vacío = Auto.",
+    "MaxLearn": "Aprender límites automáticamente",
+    "MaxLock": "Bloquear",
+    "MaxLocked": "Bloqueado",
 
     "HardwareSettings": "Fuente",
     "DiskSource": "Disco",

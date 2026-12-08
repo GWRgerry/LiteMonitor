@@ -225,6 +225,9 @@
     "Calibration": "硬體參數校準",
     "MaxLimits": "最大值",
     "CalibrationTip": "⚠️為了進度條顯示更準確，請填寫硬體實際的最大值，不填將在高負載時自動學習並更新最大值",
+    "MaxLearn": "自動學習上限",
+    "MaxLock": "鎖定",
+    "MaxLocked": "已鎖定",
 
     "HardwareSettings": "硬體設定",
     "DiskSource": "首選磁碟",

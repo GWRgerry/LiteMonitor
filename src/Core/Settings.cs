@@ -150,6 +150,23 @@ namespace LiteMonitor
         public float RecordedMaxGpuFan { get; set; } = 3500;
         public float RecordedMaxChassisFan { get; set; } = 3000;
 
+        // ★★★ [新增] 电压 / 电流 / 电池功率上限 ★★★
+        // 这四项此前在 MetricUtils.GetAdaptivePercentage 里写死（1.6V / 100W / 20V / 5A），
+        // 无法按实际机型调整。改为可配置后由设置页「硬件参数校准」手动指定。
+        public float RecordedMaxCpuVoltage { get; set; } = 1.6f;
+        public float RecordedMaxBatPower { get; set; } = 100.0f;
+        public float RecordedMaxBatVoltage { get; set; } = 20.0f;
+        public float RecordedMaxBatCurrent { get; set; } = 5.0f;
+
+        // ★★★ [新增] 上限学习总开关 ★★★
+        // true（默认）= 允许按实测峰值自动上调上限；false = 只用手动填写/历史值，不再学习。
+        public bool MaxLearnEnabled { get; set; } = true;
+
+        // ★★★ [新增] 逐项锁定清单 ★★★
+        // 列在这里的键（如 "CPU.Power"）不参与自动学习，只用用户手填的上限。
+        // 手动在校准卡里改过数值即自动加入本表，避免下次开机被学习值覆盖。
+        public List<string> LockedMaxKeys { get; set; } = new List<string>();
+
         public bool MaxLimitTipShown { get; set; } = false;
         
         public bool AlertTempEnabled { get; set; } = true;

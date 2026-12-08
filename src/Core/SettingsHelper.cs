@@ -499,14 +499,66 @@ namespace LiteMonitor
             return settings.MonitorItems.Any(x => x.Key.StartsWith(keyPrefix, StringComparison.OrdinalIgnoreCase) && (x.VisibleInPanel || x.VisibleInTaskbar));
         }
 
+        /// <summary>
+        /// 上限学习总开关。false 时 UpdateMaxRecord 直接返回，不再按实测峰值上调任何上限。
+        /// </summary>
+        public static bool IsMaxLearningEnabled(this Settings settings)
+        {
+            return settings != null && settings.MaxLearnEnabled;
+        }
+
+        /// <summary>
+        /// 该上限键是否被用户锁定（锁定后不参与自动学习）。
+        /// </summary>
+        public static bool IsMaxLocked(this Settings settings, string key)
+        {
+            if (settings?.LockedMaxKeys == null || string.IsNullOrEmpty(key)) return false;
+            for (int i = 0; i < settings.LockedMaxKeys.Count; i++)
+            {
+                if (string.Equals(settings.LockedMaxKeys[i], key, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 设置/取消某个上限键的锁定状态；返回值表示调用后是否处于锁定。
+        /// </summary>
+        public static bool SetMaxLocked(this Settings settings, string key, bool locked)
+        {
+            if (settings == null || string.IsNullOrEmpty(key)) return false;
+            settings.LockedMaxKeys ??= new List<string>();
+
+            int idx = -1;
+            for (int i = 0; i < settings.LockedMaxKeys.Count; i++)
+            {
+                if (string.Equals(settings.LockedMaxKeys[i], key, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+            }
+
+            if (locked)
+            {
+                if (idx < 0) settings.LockedMaxKeys.Add(key);
+            }
+            else if (idx >= 0)
+            {
+                settings.LockedMaxKeys.RemoveAt(idx);
+            }
+            return locked;
+        }
+
         public static void UpdateMaxRecord(this Settings settings, string key, float val)
         {
+            // 总开关关闭或该项已被锁定：不学习，只用手动填写/历史值
+            if (!settings.IsMaxLearningEnabled()) return;
+            if (settings.IsMaxLocked(key)) return;
+
             bool changed = false;
             if (val <= 0 || float.IsNaN(val) || float.IsInfinity(val)) return;
             
             if (key.Contains("Clock") && val > 10000) return; 
             if (key.Contains("Power") && val > 1000) return;
             if ((key.Contains("Fan") || key.Contains("Pump")) && val > 10000) return;
+            if (key.Contains("Voltage") && val > 100) return;
+            if (key.Contains("Current") && val > 100) return;
 
             if (key == "CPU.Power" && val > settings.RecordedMaxCpuPower) { settings.RecordedMaxCpuPower = val; changed = true; }
             else if (key == "CPU.Clock" && val > settings.RecordedMaxCpuClock) { settings.RecordedMaxCpuClock = val; changed = true; }
@@ -517,7 +569,13 @@ namespace LiteMonitor
             else if (key == "CPU.Pump" && val > settings.RecordedMaxCpuPump) { settings.RecordedMaxCpuPump = val; changed = true; }
             else if (key == "GPU.Fan" && val > settings.RecordedMaxGpuFan) { settings.RecordedMaxGpuFan = val; changed = true; }
             else if (key == "CASE.Fan" && val > settings.RecordedMaxChassisFan) { settings.RecordedMaxChassisFan = val; changed = true; }
-            
+
+            // 电压/电流/电池功率原本写死在 MetricUtils 里，现在也纳入学习与手动上限
+            else if (key == "CPU.Voltage" && val > settings.RecordedMaxCpuVoltage) { settings.RecordedMaxCpuVoltage = val; changed = true; }
+            else if (key == "BAT.Power" && val > settings.RecordedMaxBatPower) { settings.RecordedMaxBatPower = val; changed = true; }
+            else if (key == "BAT.Voltage" && val > settings.RecordedMaxBatVoltage) { settings.RecordedMaxBatVoltage = val; changed = true; }
+            else if (key == "BAT.Current" && val > settings.RecordedMaxBatCurrent) { settings.RecordedMaxBatCurrent = val; changed = true; }
+
             if (changed && (DateTime.Now - settings.LastAutoSaveTime).TotalSeconds > 30)
             {
                 settings.Save();

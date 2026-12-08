@@ -81,7 +81,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 网页端自定义配置存在 `settings.json` 的 `WebUi` 节（`src/Core/WebUiConfig.cs`），整页模板占位符为 `FAVICON`、`AUTH_REQUIRED`、`WEBUI_JSON`；改内置页 `WebPageContent.IndexHtml` 时不要引入新的双花括号占位符以外的模板语法。
 - 任务栏布局的 DPI 必须与任务栏自身同源：`HorizontalLayout.ResolveDpiScale()` 在任务栏模式优先 `TaskbarWinHelper.GetTaskbarDpi()`（`GetDpiForWindow(Shell_TrayWnd)`），不要直接用 `Graphics.FromHwnd(IntPtr.Zero)` 的桌面 DC —— 远程桌面/虚拟显示器下两者会不一致，导致整窗宽度按比例（如 ×0.8）收缩。
 - 任务栏宽度变更要走稳定化：`TaskbarForm` 的布局签名需连续 2 tick 稳定才重建，宽度突变超过 `max(60, 旧宽/2)` 时先不应用；DPI 变化由 `TryRelayoutOnDpiChange()` 自动重建，不要求用户重启。异常写入 exe 同目录 `LiteMonitor_Ui.log`（`src/UI/Helpers/UiWidthLog.cs`，已限流）。
-- 文本类指标（`MEM.Committed`、`MEM.Virtual`、`BAT.Remain`、`BAT.Wh`）走 `src/Core/TextMetrics.cs`：`MetricUtils.GetType` 判为 `Text`，`TextValue` 由 `TextMetrics.GetText(key)` 提供且 `Value = null`，**不参与数值平滑与进度条**；新增此类键必须同时登记到 `InitDefaultItems`、`Keys` 数组与 9 份语言包，并确认 `UIGroup` 落点（`MEM.Committed`/`MEM.Virtual` 归 `HOST`）。
+- 文本类指标（`MEM.Committed`、`MEM.Virtual`、`BAT.Remain`、`BAT.Wh`）走 `src/Core/TextMetrics.cs`：`MetricUtils.GetType` 判为 `Text`，`TextValue` 由 `TextMetrics.GetText(key)` 提供且 `Value = null`，**不参与数值平滑**；进度条只有在 `TextMetrics.GetUsageRatio(key)` 返回非空（真有「已用/总量」比例，如 `MEM.Committed`/`MEM.Virtual`）时才画。新增此类键必须同时登记到 `InitDefaultItems`、`Keys` 数组与 9 份语言包，并确认 `UIGroup` 落点（`MEM.Committed`/`MEM.Virtual` 归 `HOST`）。
 - FPS 是**反向指标**：`MetricUtils.GetState` 中低于 `Thresholds.Fps.Crit` 判红、低于 `Warn` 判黄（默认 30/45），不要把它放回「自适应百分比越高越红」的分支。
 - 电池文本项的两个开关（`Settings.BatteryShowRemain`、`Settings.BatteryShowWh`）与可见性是双向同步的：改开关后调 `SyncBatteryTextVisibility()`，直接改 `VisibleInPanel` 后调 `SyncBatteryTextSwitchesFromItems()`，两边不要各写一套判断。
 - 任务栏「每核心 CPU 占用」条带（`src/UI/CpuCoreBarGeometry.cs` + `TaskbarRenderer.DrawCpuCores`）：条带是**合成列**（`Key = CPU.Cores`），不写回 `MonitorItems`，因此不要试图用 `MonitorItemConfig` 或标准键白名单去配置它；开关是 `Settings.TaskbarShowCpuCores`（默认 true）。几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。
@@ -91,3 +91,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
   `Settings` 是单例，改完保存后下一轮读取即生效，不需要重启程序或网页服务。
 - 网页端过渡时长是 CSS 变量 `--t-bg` / `--t-ring` / `--t-bar`，由 `syncTransitionTiming()` 按实测推送间隔动态设置；
   改过渡效果时改这两个变量或函数，不要再写死 `transition: ... 0.4s` 这类固定时长。
+- 进度条是否显示只有一处判定：`src/Core/BarVisibility.cs`。`ShouldDrawBar(key)` 按 `MetricUtils.GetType` 分类——`Percent`/`Memory`/`Temperature`/`Frequency`/`Power`/`RPM`/`Voltage`/`Current`/`FPS` 画条；`Text` 仅在 `TextMetrics.GetUsageRatio` 有值时才画；`DataSpeed`/`DataSize`/`Unknown`（`NET.*`、`DISK.Read/Write`、`DATA.*`）**没有天然上限，不画条**。
+  桌面端 `UILayout`（布局层留空 `BarRect`）与 `UIRenderer.DrawStandardItem`（渲染层二次确认）、网页端 `LiteWebServer` 的 `bar` 字段与 `WebPageContent` 的进度条元素都走这同一个判定，不要在任何一端另写规则；网页端 `pct = -1` 表示无条。
+- `MetricUtils.GetProgressValue` **不要加回 `Math.Max(0.05, ...)` 之类的视觉下限**：0 必须显示成 0，否则文本项/零负载会出现假进度。
+- 上限自动学习与手动锁定：`SettingsHelper.UpdateMaxRecord` 是唯一入口（5 个调用点全在硬件处理层），它先判 `IsMaxLearningEnabled()`（`Settings.MaxLearnEnabled`，默认 true）与 `IsMaxLocked(key)`（`Settings.LockedMaxKeys`），再按 key 上调 `RecordedMax*`。电压/电流/电池功率的上限也已改成可学习、可手填（`RecordedMaxCpuVoltage`/`RecordedMaxBatPower`/`RecordedMaxBatVoltage`/`RecordedMaxBatCurrent`），不要再写死常量。设置页「硬件参数校准」里每项右侧的锁定按钮通过 `SetMaxLocked` 落库。
