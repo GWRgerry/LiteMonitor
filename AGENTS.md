@@ -30,13 +30,19 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 6 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`。
-- `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈：
+- `test/` 下 7 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`。
+- `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
+  `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限。
 
 ```powershell
 dotnet run --project test/电池回归/电池回归.csproj -c Release
-dotnet run --project test/每核占用回归/每核占用回归.csproj -c Release   # 90 项断言
+dotnet run --project test/每核占用回归/每核占用回归.csproj -c Release   # 139 项断言
+dotnet run --project test/刷新率回归/刷新率回归.csproj -c Release       # 43 项断言
 ```
+
+- **改 `src/Core` 或 WebServer 的公共代码时注意 `test/反馈核验`**：该工程 `EnableDefaultCompileItems=false`，
+  只显式引用少数源文件，并自带精简 `Settings` 桩类。若被它引用的文件（如 `WebSessionManager.cs`）用到了
+  新的 `Settings` 属性或新类型，要同步补桩字段、并把新源文件加进它的 csproj，否则 CI 的回归构建步骤会红。
 - 单独构建（CI 也会做）：
 
 ```powershell
@@ -79,3 +85,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - FPS 是**反向指标**：`MetricUtils.GetState` 中低于 `Thresholds.Fps.Crit` 判红、低于 `Warn` 判黄（默认 30/45），不要把它放回「自适应百分比越高越红」的分支。
 - 电池文本项的两个开关（`Settings.BatteryShowRemain`、`Settings.BatteryShowWh`）与可见性是双向同步的：改开关后调 `SyncBatteryTextVisibility()`，直接改 `VisibleInPanel` 后调 `SyncBatteryTextSwitchesFromItems()`，两边不要各写一套判断。
 - 任务栏「每核心 CPU 占用」条带（`src/UI/CpuCoreBarGeometry.cs` + `TaskbarRenderer.DrawCpuCores`）：条带是**合成列**（`Key = CPU.Cores`），不写回 `MonitorItems`，因此不要试图用 `MonitorItemConfig` 或标准键白名单去配置它；开关是 `Settings.TaskbarShowCpuCores`（默认 true）。几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。
+- 刷新率只有一处约束：任何把 `Settings.RefreshMs` 当定时器间隔的地方都必须走 `src/Core/RefreshRate.cs`，
+  不要在调用点各自写死上下限。主面板用 `ForMainPanel`（≥80 ms）、任务栏用 `ForTaskbar`（≥60 ms）、
+  网页推送用 `ForWebBroadcast`（没有 60/80 ms 的历史下限，直接 clamp 到 [100, 10000]）。
+  `Settings` 是单例，改完保存后下一轮读取即生效，不需要重启程序或网页服务。
+- 网页端过渡时长是 CSS 变量 `--t-bg` / `--t-ring` / `--t-bar`，由 `syncTransitionTiming()` 按实测推送间隔动态设置；
+  改过渡效果时改这两个变量或函数，不要再写死 `transition: ... 0.4s` 这类固定时长。
