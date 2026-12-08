@@ -47,7 +47,7 @@ namespace LiteMonitor
 
             _layout = new UILayout(ThemeManager.Current);
 
-            _timer = new System.Windows.Forms.Timer { Interval = Math.Max(80, _cfg.RefreshMs) };
+            _timer = new System.Windows.Forms.Timer { Interval = RefreshRate.ForMainPanel(_cfg.RefreshMs) };
             _timer.Tick += (_, __) => Tick();
             _timer.Start();
 
@@ -120,7 +120,7 @@ namespace LiteMonitor
 
             _form.BackColor = ThemeManager.ParseColor(t.Color.Background);
 
-            _timer.Interval = Math.Max(80, _cfg.RefreshMs);
+            _timer.Interval = RefreshRate.ForMainPanel(_cfg.RefreshMs);
             _form.Invalidate();
             _form.Update();
         }

@@ -155,11 +155,19 @@ namespace LiteMonitor.src.UI.SettingsPage
                 idx => { if (Config != null) Config.MemoryDisplayMode = idx; }
             );
 
-            int[] rates = { 100, 200, 300, 500, 600, 700, 800, 1000, 1500, 2000, 3000 };
-            group.AddCombo(this, "Menu.Refresh", rates.Select(r => r + " ms"),
-                () => (Config?.RefreshMs ?? 1000) + " ms",
-                v => { if (Config != null) Config.RefreshMs = MetricUtils.ParseInt(v); }
+            // 刷新率：可手动输入任意毫秒数（旧的固定档位颗粒度太粗），取值统一由 RefreshRate 约束
+            var refreshInput = group.AddInt(this, "Menu.Refresh", "ms",
+                () => Config?.RefreshMs ?? RefreshRate.DefaultMs,
+                v => { if (Config != null) Config.RefreshMs = RefreshRate.Clamp(v); },
+                70
             );
+            // 输入越界（如 50）或清空时，模型里存的是夹取后的值，但输入框还留着原始文本。
+            // 离开输入框时按模型回填，保证界面显示与实际生效值一致。
+            refreshInput.Inner.Leave += (s, e) =>
+            {
+                string applied = (Config?.RefreshMs ?? RefreshRate.DefaultMs).ToString();
+                if (refreshInput.Inner.Text != applied) refreshInput.Inner.Text = applied;
+            };
 
             // ★★★ 修复：强制转换为 LiteComboBox ★★★
             _cbDisk = (LiteComboBox)group.AddCombo(this, "Menu.DiskSource", new List<string> { strAuto }, 

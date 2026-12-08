@@ -103,7 +103,7 @@ namespace LiteMonitor.src.WebServer
             background: var(--card-color, var(--border));
             box-shadow: 0 0 15px var(--card-color, transparent);
             opacity: 0.8;
-            transition: background 0.3s;
+            transition: background var(--t-bg, 0.3s);
         }
         .card-head { 
             font-size: 1.1rem; font-weight: 700; color: var(--text-sub); 
@@ -126,7 +126,7 @@ namespace LiteMonitor.src.WebServer
         .ring-val { 
             fill: none; stroke: var(--item-color, var(--c-0)); 
             stroke-width: 3.5; stroke-linecap: round; 
-            transition: stroke-dasharray 0.6s ease; 
+            transition: stroke-dasharray var(--t-ring, 0.6s) ease; 
         }
         .ring-data { 
             position: absolute; inset: 0; 
@@ -156,7 +156,7 @@ namespace LiteMonitor.src.WebServer
         .d-unit { font-size: 1rem; color: var(--text-sub); font-weight: normal; margin-left: 2px; }
         
         .d-bar-bg { height: 6px; background: #27272a; border-radius: 3px; overflow: hidden; width: 100%; }
-        .d-bar-fill { height: 100%; width: 0%; border-radius: 3px; transition: width 0.4s; background: var(--item-color, var(--c-0)); }
+        .d-bar-fill { height: 100%; width: 0%; border-radius: 3px; transition: width var(--t-bar, 0.4s); background: var(--item-color, var(--c-0)); }
 
         /* --- Layout Big (Net/Disk) --- */
         .layout-big { display: flex; text-align: center; align-items: center; height: 100%; }
@@ -674,6 +674,30 @@ namespace LiteMonitor.src.WebServer
 
         document.getElementById('pwd-input').addEventListener('keyup', e => { if (e.key === 'Enter') savePwd(); });
 
+        // ===== 过渡时长跟随推送频率 =====
+        // 后端推送间隔由设置页的刷新率决定（100ms~10s）。过渡时长若固定，
+        // 高频推送时进度条会一直追不上而出现拖影；这里按实测间隔动态调整，
+        // 目标约为间隔的 0.6 倍，并限制在 [0.08s, 0.6s] 之间。
+        let lastMsgAt = 0;
+        let smoothInterval = 0;
+
+        function syncTransitionTiming() {
+            const now = performance.now();
+            if (lastMsgAt > 0) {
+                const delta = now - lastMsgAt;
+                // 忽略异常值与断线重连后的第一次
+                if (delta > 20 && delta < 30000) {
+                    smoothInterval = smoothInterval > 0 ? smoothInterval * 0.7 + delta * 0.3 : delta;
+                    const sec = Math.min(0.6, Math.max(0.08, smoothInterval * 0.6 / 1000)).toFixed(3) + 's';
+                    const root = document.documentElement;
+                    root.style.setProperty('--t-bar', sec);
+                    root.style.setProperty('--t-ring', sec);
+                    root.style.setProperty('--t-bg', sec);
+                }
+            }
+            lastMsgAt = now;
+        }
+
         function connect() {
             if (ws) return;
             const protocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
@@ -689,6 +713,7 @@ namespace LiteMonitor.src.WebServer
             ws.onmessage = (event) => {
                 try {
                     const d = JSON.parse(event.data);
+                    syncTransitionTiming();
                     if (d.sys) {
                         document.getElementById('sys-ip').innerText = `${d.sys.ip}:${d.sys.port}`;
                         document.getElementById('sys-uptime').innerText = d.sys.uptime;

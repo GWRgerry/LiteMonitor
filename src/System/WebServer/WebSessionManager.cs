@@ -451,8 +451,8 @@ namespace LiteMonitor.src.WebServer
                     if (buffer != null) ArrayPool<byte>.Shared.Return(buffer);
                 }
 
-                // 正常广播频率：每秒一次
-                await Task.Delay(1000);
+                // 广播间隔跟随设置页的刷新率（设置是单例，保存后下一轮即生效，无需重启服务）
+                await Task.Delay(RefreshRate.ForWebBroadcast(Settings.Load().RefreshMs));
             }
         }
 

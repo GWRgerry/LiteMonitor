@@ -86,7 +86,7 @@ namespace LiteMonitor
             _bizHelper.AttachToTaskbar();
             _winHelper.ApplyLayeredStyle(_bizHelper.TransparentKey, _cfg.TaskbarClickThrough);
 
-            _timer.Interval = Math.Max(_cfg.RefreshMs, 60);
+            ApplyRefreshRate();
             _timer.Tick += (_, __) => Tick();
             _timer.Start();
 
@@ -94,6 +94,15 @@ namespace LiteMonitor
             _tooltipHelper = new TaskbarTooltipHelper(this, _cfg, _ui);
 
             Tick();
+        }
+
+        /// <summary>
+        /// 让任务栏定时器跟上当前设置里的刷新率。
+        /// 定时器间隔原本只在构造时设置一次，改设置后不重启就不会生效，所以由 AppActions 在应用设置时再调一次。
+        /// </summary>
+        public void ApplyRefreshRate()
+        {
+            _timer.Interval = RefreshRate.ForTaskbar(_cfg.RefreshMs);
         }
 
         public void ReloadLayout()

@@ -256,6 +256,8 @@ namespace LiteMonitor.src.Core.Actions
             var targets = Application.OpenForms.OfType<TaskbarForm>().ToList();
             foreach (var tf in targets)
             {
+                // 刷新率可能刚被改过，先让定时器跟上（间隔原本只在构造时设置一次）
+                tf.ApplyRefreshRate();
                 tf.ReloadLayout();
             }
         }

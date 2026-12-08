@@ -1,0 +1,83 @@
+using System;
+using System.Collections.Generic;
+using LiteMonitor;
+
+// 刷新率约束回归：验证 RefreshRate 的区间夹取与三种用途的下限。
+// 只引用纯函数 RefreshRate.cs，不加载 WinForms，可在 CI 里直接跑。
+
+int failed = 0;
+int total = 0;
+
+void Check(string name, int actual, int expected)
+{
+    total++;
+    if (actual == expected)
+    {
+        Console.WriteLine($"通过：{name}（{actual}）");
+    }
+    else
+    {
+        failed++;
+        Console.WriteLine($"失败：{name} 期望 {expected}，实际 {actual}");
+    }
+}
+
+// ---- 常量与默认值 ----
+Check("MinMs 为 100", RefreshRate.MinMs, 100);
+Check("MaxMs 为 10000", RefreshRate.MaxMs, 10000);
+Check("DefaultMs 为 1000", RefreshRate.DefaultMs, 1000);
+
+// ---- Clamp：正常区间原样返回 ----
+Check("Clamp(100) 取最小边界", RefreshRate.Clamp(100), 100);
+Check("Clamp(101) 原样", RefreshRate.Clamp(101), 101);
+Check("Clamp(200) 原样", RefreshRate.Clamp(200), 200);
+Check("Clamp(500) 原样", RefreshRate.Clamp(500), 500);
+Check("Clamp(1000) 原样", RefreshRate.Clamp(1000), 1000);
+Check("Clamp(3000) 原样", RefreshRate.Clamp(3000), 3000);
+Check("Clamp(10000) 取最大边界", RefreshRate.Clamp(10000), 10000);
+
+// ---- Clamp：越界夹取 ----
+Check("Clamp(1) 夹到 100", RefreshRate.Clamp(1), 100);
+Check("Clamp(99) 夹到 100", RefreshRate.Clamp(99), 100);
+Check("Clamp(10001) 夹到 10000", RefreshRate.Clamp(10001), 10000);
+Check("Clamp(99999) 夹到 10000", RefreshRate.Clamp(99999), 10000);
+Check("Clamp(int.MaxValue) 夹到 10000", RefreshRate.Clamp(int.MaxValue), 10000);
+
+// ---- Clamp：非正数回落默认值（用户清空输入框会得到 0） ----
+Check("Clamp(0) 回落 1000", RefreshRate.Clamp(0), 1000);
+Check("Clamp(-1) 回落 1000", RefreshRate.Clamp(-1), 1000);
+Check("Clamp(int.MinValue) 回落 1000", RefreshRate.Clamp(int.MinValue), 1000);
+
+// ---- ForMainPanel：保留既有 80ms 下限，并先走 Clamp ----
+Check("ForMainPanel(0) 回落 1000", RefreshRate.ForMainPanel(0), 1000);
+Check("ForMainPanel(50) 抬到 100", RefreshRate.ForMainPanel(50), 100);
+Check("ForMainPanel(100) 为 100", RefreshRate.ForMainPanel(100), 100);
+Check("ForMainPanel(200) 为 200", RefreshRate.ForMainPanel(200), 200);
+Check("ForMainPanel(20000) 夹到 10000", RefreshRate.ForMainPanel(20000), 10000);
+
+// ---- ForTaskbar：保留既有 60ms 下限 ----
+Check("ForTaskbar(0) 回落 1000", RefreshRate.ForTaskbar(0), 1000);
+Check("ForTaskbar(50) 抬到 100", RefreshRate.ForTaskbar(50), 100);
+Check("ForTaskbar(100) 为 100", RefreshRate.ForTaskbar(100), 100);
+Check("ForTaskbar(150) 为 150", RefreshRate.ForTaskbar(150), 150);
+Check("ForTaskbar(99999) 夹到 10000", RefreshRate.ForTaskbar(99999), 10000);
+
+// ---- ForWebBroadcast：与设置值完全一致（仅夹区间） ----
+Check("ForWebBroadcast(0) 回落 1000", RefreshRate.ForWebBroadcast(0), 1000);
+Check("ForWebBroadcast(100) 为 100", RefreshRate.ForWebBroadcast(100), 100);
+Check("ForWebBroadcast(200) 为 200", RefreshRate.ForWebBroadcast(200), 200);
+Check("ForWebBroadcast(1000) 为 1000", RefreshRate.ForWebBroadcast(1000), 1000);
+Check("ForWebBroadcast(2500) 为 2500", RefreshRate.ForWebBroadcast(2500), 2500);
+Check("ForWebBroadcast(10000) 为 10000", RefreshRate.ForWebBroadcast(10000), 10000);
+Check("ForWebBroadcast(10001) 夹到 10000", RefreshRate.ForWebBroadcast(10001), 10000);
+Check("ForWebBroadcast(-5) 回落 1000", RefreshRate.ForWebBroadcast(-5), 1000);
+
+// ---- 幂等性：夹取两次结果不变 ----
+foreach (int v in new[] { 0, 50, 100, 777, 1000, 12000, -3 })
+{
+    int once = RefreshRate.ForWebBroadcast(v);
+    Check($"幂等 Clamp({v})", RefreshRate.ForWebBroadcast(once), once);
+}
+
+Console.WriteLine($"检查 {total} 项，失败 {failed} 项。");
+return failed == 0 ? 0 : 1;
