@@ -54,6 +54,14 @@ namespace LiteMonitor
                 string labelResolved = MetricLabelResolver.ResolveLabel(BoundConfig);
                 if (!string.IsNullOrEmpty(labelResolved)) return labelResolved;
 
+                // [新增] 剩余时间的标题随供电状态变化（电池续航 / 充满还需 / 已充满 / 已插电），
+                // 只影响默认标题，用户自定义命名依旧最优先。
+                if (_key == "BAT.Remain")
+                {
+                    string stateful = TextMetrics.GetRemainLabelText();
+                    if (!string.IsNullOrEmpty(stateful)) return stateful;
+                }
+
                 return _label;
             }
             set => _label = UIUtils.Intern(value);

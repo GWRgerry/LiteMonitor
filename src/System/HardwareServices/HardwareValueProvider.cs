@@ -535,6 +535,14 @@ namespace LiteMonitor.src.SystemServices
                 // ★★★ [新增 4] 写入缓存并返回 ★★★
                 if (result.HasValue)
                 {
+                    // 电压/电流/电池功率这类指标在各自分支里不学习，统一在这里补：
+                    // 放电时 BAT.Power/BAT.Current 是负数，取绝对值再交给 UpdateMaxRecord
+                    // （它内部会丢弃 <=0 的值，传负号会导致永远学不到）。
+                    if (key == "CPU.Voltage" || key == "BAT.Power" || key == "BAT.Voltage" || key == "BAT.Current")
+                    {
+                        _cfg.UpdateMaxRecord(key, Math.Abs(result.Value));
+                    }
+
                     _tickCache[key] = result.Value;
                     return result.Value;
                 }

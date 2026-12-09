@@ -168,6 +168,11 @@ namespace LiteMonitor.src.WebServer
                 {
                     displayName = resolved;
                 }
+                else if (item.Key == "BAT.Remain" && !string.IsNullOrEmpty(TextMetrics.GetRemainLabelText()))
+                {
+                    // [新增] 剩余时间标题随供电状态变化，与桌面端保持一致
+                    displayName = TextMetrics.GetRemainLabelText();
+                }
                 else
                 {
                     // [Optimization] Use cached keys from MonitorItemConfig

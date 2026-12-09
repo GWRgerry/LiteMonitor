@@ -251,10 +251,14 @@ namespace LiteMonitor.src.UI.Controls
             // ★★★ 修改：Height/Margin 缩放
             this.Height = UIUtils.S(40);
             this.Margin = UIUtils.S(new Padding(0, 2, 40, 2)); 
+            // 标签不再 AutoSize：宽度由 Layout 按「行宽 - 控件宽 - 间距」计算，
+            // 超长时显示省略号。否则半列布局（如设置页的硬件参数校准）里
+            // 标签会横向盖住右侧的数字输入框。
             Label = new Label { 
-                Text = text, AutoSize = true, 
+                Text = text, AutoSize = false,
                 Font = new Font("Microsoft YaHei UI", 9F), ForeColor = UIColors.TextMain,
-                TextAlign = ContentAlignment.MiddleLeft 
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true, UseMnemonic = false, BackColor = Color.Transparent
             };
             // ★★★ 修改：Height 缩放
             if (ctrl is LiteCheck) ctrl.Height = UIUtils.S(22); 
@@ -262,6 +266,10 @@ namespace LiteMonitor.src.UI.Controls
             this.Controls.Add(ctrl);
             this.Layout += (s, e) => {
                 int mid = this.Height / 2;
+                // 先按当前行宽给标签定宽（每次 Layout 重算，兼容外部改字体导致的高度变化），
+                // 再让控件靠右摆放，两者不再重叠。
+                Label.Height = Label.Font.Height;
+                Label.Width = Math.Max(0, this.Width - ctrl.Width - UIUtils.S(8));
                 Label.Location = new Point(0, mid - Label.Height / 2);
                 ctrl.Location = new Point(this.Width - ctrl.Width, mid - ctrl.Height / 2);
             };

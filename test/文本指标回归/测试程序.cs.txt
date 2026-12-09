@@ -34,6 +34,7 @@ internal static class Program
         TestProgressValue();
         TestBarVisibility();
         TestMaxLimitLearning();
+        TestRemainLabelKey();
         TestUnpolledText();
 
         Console.WriteLine();
@@ -662,6 +663,56 @@ internal static class Program
         // 复位幂等：连续两次 ResetCache 后结果一致
         TextMetrics.ResetCache();
         Check("ResetCache 幂等", TextMetrics.GetText(TextMetrics.KeyBatRemain) == "--:--:--", TextMetrics.GetText(TextMetrics.KeyBatRemain));
+    }
+
+    // =====================================================================
+    //  15. 剩余时间标题随供电状态变化
+    // =====================================================================
+    private static void TestRemainLabelKey()
+    {
+        // 没有电池：返回空串，调用方沿用默认标题「电池剩余时间」
+        Check("无电池时无状态标题",
+            TextMetrics.ResolveRemainLabelKey(false, false, false, true, 20f, true, 50f) == "");
+
+        // 放电：标题应为续航
+        Check("放电对应续航标题",
+            TextMetrics.ResolveRemainLabelKey(true, false, false, true, 20f, true, 50f) == TextMetrics.LangKeyRemainDischarging);
+        // 即使同时置位充电位，只要没插电就按放电算
+        Check("未插电优先判放电",
+            TextMetrics.ResolveRemainLabelKey(true, false, true, true, 20f, true, 50f) == TextMetrics.LangKeyRemainDischarging);
+
+        // 插电且在充电：标题为充满还需
+        Check("充电对应充满还需标题",
+            TextMetrics.ResolveRemainLabelKey(true, true, true, true, 20f, true, 50f) == TextMetrics.LangKeyRemainCharging);
+
+        // 插电、未充电、电量已满
+        Check("已充满对应已充满标题",
+            TextMetrics.ResolveRemainLabelKey(true, true, false, true, 50f, true, 50f) == TextMetrics.LangKeyRemainFull);
+        // 浮点误差容差：差 0.005 Wh 仍视为满
+        Check("满电判定带浮点容差",
+            TextMetrics.ResolveRemainLabelKey(true, true, false, true, 49.995f, true, 50f) == TextMetrics.LangKeyRemainFull);
+
+        // 插电、未充电、未满（限充 80%）：归为已插电
+        Check("限充未满对应已插电标题",
+            TextMetrics.ResolveRemainLabelKey(true, true, false, true, 40f, true, 50f) == TextMetrics.LangKeyRemainPlugged);
+        // 拿不到满电容量时无法判断「满」，也归为已插电
+        Check("缺满电容量时归为已插电",
+            TextMetrics.ResolveRemainLabelKey(true, true, false, true, 40f, false, 0f) == TextMetrics.LangKeyRemainPlugged);
+        Check("缺剩余容量时归为已插电",
+            TextMetrics.ResolveRemainLabelKey(true, true, false, false, 0f, true, 50f) == TextMetrics.LangKeyRemainPlugged);
+
+        // 四个键名必须与语言包一致，改动时容易漏
+        Check("放电键名正确", TextMetrics.LangKeyRemainDischarging == "Items.BAT.Remain.Discharging");
+        Check("充电键名正确", TextMetrics.LangKeyRemainCharging == "Items.BAT.Remain.Charging");
+        Check("充满键名正确", TextMetrics.LangKeyRemainFull == "Items.BAT.Remain.Full");
+        Check("插电键名正确", TextMetrics.LangKeyRemainPlugged == "Items.BAT.Remain.Plugged");
+
+        // 未 Poll 时没有电池状态，GetRemainLabelText 返回空串而不是抛异常
+        TextMetrics.ResetCache();
+        string label = "";
+        try { label = TextMetrics.GetRemainLabelText(); }
+        catch { label = "抛异常"; }
+        Check("未 Poll 时状态标题不抛异常且为空", label == "", "[" + label + "]");
     }
 
     // =====================================================================

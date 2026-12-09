@@ -240,8 +240,9 @@ namespace LiteMonitor.src.UI.SettingsPage
 
         private void CreateCalibrationCard()
         {
-            var group = new LiteSettingsGroup(LanguageManager.T("Menu.Calibration"));
-            string suffix = " (" + LanguageManager.T("Menu.MaxLimits") + ")";
+            // 后缀放到分组标题：「(最大值)」每行都带会把标签撑长，在半列布局里压住数字输入框。
+            var group = new LiteSettingsGroup(
+                LanguageManager.T("Menu.Calibration") + " (" + LanguageManager.T("Menu.MaxLimits") + ")");
 
             // 上限学习总开关：关闭后所有上限都不再被硬件峰值自动改写，
             // 进度条的分母就固定在下面填写的值上。
@@ -251,8 +252,9 @@ namespace LiteMonitor.src.UI.SettingsPage
                 v => { if (Config != null) Config.MaxLearnEnabled = v; });
 
             // 单行布局：左标签 | 输入框 | 锁定按钮。
-            // 手动改过数值即视为「锁定该项」，避免被高负载峰值覆盖；
-            // 只有在用户真实输入时（_suppress 为 false）才写锁定，避免回填触发。
+            // 填正数 = 手动指定上限并锁定，避免被峰值覆盖；
+            // 填 0   = 恢复自动学习（相当于解锁，后续由硬件峰值自己长）。
+            // 只有在用户真实输入时（_suppress 为 false）才改锁定状态，避免回填触发。
             void AddCalib(string key, string unit, string lockKey, Func<float> get, Action<float> set)
             {
                 var input = new LiteNumberInput(((int)(get?.Invoke() ?? 0)).ToString(), unit, "", 80);
@@ -276,14 +278,16 @@ namespace LiteMonitor.src.UI.SettingsPage
                 {
                     if (!double.TryParse(input.Inner.Text, out double val)) return;
                     set?.Invoke((float)val);
-                    if (suppress) return;
-                    // 用户手动 입력 -> 锁定该项
-                    if (Config != null && !locked)
-                    {
-                        Config.SetMaxLocked(key, true);
-                        locked = true;
-                        ApplyLockVisual();
-                    }
+                    if (suppress || Config == null) return;
+
+                    // 填 0 表示「不设上限、交给自动学习」：解除锁定，
+                    // 否则 0 会被锁死，进度条分母永远是 0（等于不画条且不再长）。
+                    bool shouldLock = val > 0;
+                    if (shouldLock == locked) return;
+
+                    Config.SetMaxLocked(key, shouldLock);
+                    locked = shouldLock;
+                    ApplyLockVisual();
                 };
 
                 btnLock.Click += (s, e) =>
@@ -318,7 +322,7 @@ namespace LiteMonitor.src.UI.SettingsPage
                 box.Controls.Add(input);
                 box.Controls.Add(btnLock);
 
-                var row = new LiteSettingsItem(LanguageManager.T(key) + suffix, box);
+                var row = new LiteSettingsItem(LanguageManager.T(key), box);
                 group.AddItem(row);
             }
 

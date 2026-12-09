@@ -467,7 +467,10 @@ namespace LiteMonitor.src.Core
             else if (key == "BAT.Voltage") max = cfg.RecordedMaxBatVoltage;
             else if (key == "BAT.Current") max = cfg.RecordedMaxBatCurrent;
 
-            if (max < 1) max = 1;
+            // 上限缺失（旧配置里为 0，或被用户清空）时不画条：原来兜底成 1 会让
+            // 11.9V 的电压直接算成 1190% 再截成满条，看起来像真的。
+            // 正常上限都在 1 以上（电压 1.6V、电流 5A…），不会误伤。
+            if (max <= 0f) return 0.0;
             double pct = val / max;
             return pct > 1.0 ? 1.0 : pct;
         }

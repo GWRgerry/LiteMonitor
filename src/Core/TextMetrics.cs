@@ -324,6 +324,52 @@ namespace LiteMonitor.src.Core
             return seconds;
         }
 
+        // ===== 状态化标题 =====
+        // 「电池剩余时间」在不同供电状态下的说法不同：放电时它就是续航，
+        // 充电时它是「还要多久充满」，插电不充时又无从计算。
+        // 这里只提供语言键，具体文案在九份语言包里，避免把中文写死在代码里。
+        public const string LangKeyRemainDischarging = "Items.BAT.Remain.Discharging";
+        public const string LangKeyRemainCharging = "Items.BAT.Remain.Charging";
+        public const string LangKeyRemainFull = "Items.BAT.Remain.Full";
+        public const string LangKeyRemainPlugged = "Items.BAT.Remain.Plugged";
+
+        /// <summary>
+        /// 剩余时间标题对应哪个语言键（纯逻辑，便于回归覆盖四种供电状态）。
+        /// 返回空串表示没有电池、沿用默认标题「电池剩余时间」。
+        /// </summary>
+        public static string ResolveRemainLabelKey(
+            bool hasBattery, bool acOnline, bool charging,
+            bool hasRemainingWh, float remainingWh,
+            bool hasFullWh, float fullWh)
+        {
+            if (!hasBattery) return "";
+
+            // 未插电即放电，此时剩余时间就是「电池续航」
+            if (!acOnline) return LangKeyRemainDischarging;
+
+            // 插着电且在充：剩余时间是「充满还需」
+            if (charging) return LangKeyRemainCharging;
+
+            // 插电但没在充：只有真的满了才叫「已充满」，限充（如 80%）仍算「已插电」
+            bool isFull = hasFullWh && hasRemainingWh && remainingWh >= fullWh - 0.01f;
+            return isFull ? LangKeyRemainFull : LangKeyRemainPlugged;
+        }
+
+        /// <summary>取当前供电状态下的剩余时间标题；无电池时返回空串。</summary>
+        public static string GetRemainLabelText()
+        {
+            string key;
+            lock (_gate)
+            {
+                key = ResolveRemainLabelKey(
+                    _hasBattery, _acOnline, _charging,
+                    _hasRemainingWh, _remainingWh,
+                    _hasFullWh, _fullWh);
+            }
+
+            return string.IsNullOrEmpty(key) ? "" : LanguageManager.T(key);
+        }
+
         /// <summary>按「时:分:秒」格式化；无数据返回 --:--:--。</summary>
         public static string FormatDuration(double? seconds)
         {

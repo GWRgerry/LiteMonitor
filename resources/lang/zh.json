@@ -46,6 +46,10 @@
     "BAT.Voltage": "电池电压",
     "BAT.Current": "电池电流",
     "BAT.Remain": "电池剩余时间",
+    "BAT.Remain.Discharging": "电池续航",
+    "BAT.Remain.Charging": "充满还需",
+    "BAT.Remain.Full": "已充满",
+    "BAT.Remain.Plugged": "已插电",
     "BAT.Wh": "电池剩余容量"
   },
   "Short": {
@@ -228,7 +232,7 @@
 
     "Calibration": "硬件参数校准",
     "MaxLimits": "最大值",
-    "CalibrationTip": "⚠️为了进度条显示更准确，请填写硬件实际的最大值，不填将自动记录历史最大值",
+    "CalibrationTip": "⚠️进度条以这里填写的值为 100%。填正数＝手动指定并锁定；填 0＝交给自动学习（自动记录历史最大值）",
     "MaxLearn": "自动学习上限",
     "MaxLock": "锁定",
     "MaxLocked": "已锁定",
