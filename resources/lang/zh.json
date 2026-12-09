@@ -228,7 +228,7 @@
 
     "Calibration": "硬件参数校准",
     "MaxLimits": "最大值",
-    "CalibrationTip": "⚠️为了进度条显示更准确，请填写硬件实际的最大值，不填将在高负载时自动学习并更新最大值",
+    "CalibrationTip": "⚠️为了进度条显示更准确，请填写硬件实际的最大值，不填将自动记录历史最大值",
     "MaxLearn": "自动学习上限",
     "MaxLock": "锁定",
     "MaxLocked": "已锁定",
