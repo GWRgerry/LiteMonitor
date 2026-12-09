@@ -1,0 +1,85 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+using LiteMonitor;
+using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Controls;
+
+namespace 校准行布局回归
+{
+    // 校验设置页「硬件参数校准」这类半列布局里，标签与右侧控件不再重叠。
+    // 依据：src/UI/Controls/LiteUI.cs 的 LiteSettingsItem 在 Layout 里按
+    //   Label.Width = Max(0, Width - ctrl.Width - UIUtils.S(8))
+    // 给标签定宽，保证 Label.Right <= ctrl.Left。
+    internal static class Program
+    {
+        private static int _pass;
+        private static int _fail;
+
+        private static void Check(string name, bool ok, string detail = "")
+        {
+            if (ok) { _pass++; }
+            else { _fail++; Console.WriteLine("FAIL " + name + (detail.Length > 0 ? " :: " + detail : "")); }
+        }
+
+        [STAThread]
+        private static int Main()
+        {
+            Application.EnableVisualStyles();
+            UIUtils.ScaleFactor = 1.0f;
+
+            // 半列可用宽度：SettingsForm 820 宽 - 侧栏 160 - 分组左右内边距 25*2 - 列间距 30，再除以 2
+            int[] widths = { 265, 250, 220, 300, 400 };
+            string[] labels = { "机箱风扇", "CPU 功耗", "电池电压", "GPU 频率", "CPU 风扇设备名称很长很长很长" };
+
+            using (var host = new Form { Width = 900, Height = 600 })
+            {
+                host.CreateControl();
+                foreach (int w in widths)
+                {
+                    foreach (string text in labels)
+                    {
+                        // 复刻 SystemHardwarPage.CreateCalibrationCard 里的行构造
+                        var input = new LiteNumberInput("0", "W", "", 80);
+                        var btnLock = new LiteButton("锁定", false) { Size = UIUtils.S(new Size(58, 26)) };
+                        var box = new FlowLayoutPanel
+                        {
+                            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                            FlowDirection = FlowDirection.LeftToRight, WrapContents = false
+                        };
+                        box.Controls.Add(input);
+                        box.Controls.Add(btnLock);
+                        input.Margin = UIUtils.S(new Padding(0, 0, 6, 0));
+
+                        var row = new LiteSettingsItem(text, box) { Width = w };
+                        host.Controls.Add(row);
+                        host.PerformLayout();
+                        row.PerformLayout();
+
+                        var label = row.Label;
+                        int ctrlLeft = box.Left;
+                        int ctrlRight = box.Right;
+
+                        Check($"标签不右移出界 w={w} '{text}'", label.Right <= row.Width,
+                            $"label.Right={label.Right} row.Width={row.Width}");
+                        Check($"标签不与控件重叠 w={w} '{text}'", label.Right <= ctrlLeft,
+                            $"label.Right={label.Right} ctrl.Left={ctrlLeft}");
+                        Check($"控件仍在行内 w={w} '{text}'", ctrlRight <= row.Width,
+                            $"ctrl.Right={ctrlRight} row.Width={row.Width}");
+                        Check($"标签保留可见宽度 w={w} '{text}'", label.Width > 0 && label.AutoEllipsis,
+                            $"label.Width={label.Width} autoEllipsis={label.AutoEllipsis}");
+                        Check($"标签不自动调整大小 w={w} '{text}'", label.AutoSize == false,
+                            $"autoSize={label.AutoSize}");
+
+                        host.Controls.Remove(row);
+                        row.Dispose();
+                    }
+                }
+            }
+
+            Console.WriteLine($"PASS={_pass} FAIL={_fail}");
+            Console.WriteLine(_fail == 0 ? "ALL-OK" : "HAS-FAILURE");
+            return _fail == 0 ? 0 : 1;
+        }
+    }
+}

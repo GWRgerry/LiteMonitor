@@ -30,14 +30,16 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 7 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`。
+- `test/` 下 8 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
-  `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限。
+  `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限；
+  `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`）。
 
 ```powershell
 dotnet run --project test/电池回归/电池回归.csproj -c Release
 dotnet run --project test/每核占用回归/每核占用回归.csproj -c Release   # 139 项断言
 dotnet run --project test/刷新率回归/刷新率回归.csproj -c Release       # 43 项断言
+dotnet run --project test/校准行布局回归/校准行布局回归.csproj -c Release  # 125 项断言
 ```
 
 - **改 `src/Core` 或 WebServer 的公共代码时注意 `test/反馈核验`**：该工程 `EnableDefaultCompileItems=false`，
