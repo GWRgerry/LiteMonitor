@@ -74,7 +74,9 @@ namespace LiteMonitor.src.UI.SettingsPage
         /// </summary>
         public static LiteNumberInput AddDouble(this LiteSettingsGroup group, SettingsPageBase page, string titleKey, string unit, Func<double> get, Action<double> set, int width = 70)
         {
-            var input = new LiteNumberInput(get().ToString(), unit, "", width);
+            // 用 FormatNumber 回填：get() 是 float 转上来的 double，直接 ToString() 会带出浮点尾巴
+            // （9.1f → 9.10000038146973），输入框里会挤满数字。
+            var input = new LiteNumberInput(UIUtils.FormatNumber(get()), unit, "", width);
             input.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
 
             // Immediate binding
@@ -82,7 +84,7 @@ namespace LiteMonitor.src.UI.SettingsPage
                 if (double.TryParse(input.Inner.Text, out double val))
                     set(val);
             };
-            page.RegisterRefresh(() => input.Inner.Text = get().ToString());
+            page.RegisterRefresh(() => input.Inner.Text = UIUtils.FormatNumber(get()));
             
             group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), input));
             return input;

@@ -151,6 +151,31 @@ namespace LiteMonitor.src.Core
         }
 
         // ============================================================
+        // 4.5 Numeric Text Formatting
+        // ============================================================
+
+        /// <summary>
+        /// 把数值格式化成输入框可回填的文本：最多 <paramref name="decimals"/> 位小数，去掉末尾多余的 0。
+        /// 用于设置页里「上限」这类 float 字段——直接 (int) 强转会吃掉小数（12.6 → 12、1.6 → 1），
+        /// 直接 ToString() 又会带出浮点误差尾巴（0.300000011920929）。
+        /// 例：5000 → "5000"、12.6 → "12.6"、1.3238525 → "1.32"、0 → "0"。
+        /// 用 InvariantCulture 保证小数点固定是 "."（与 LiteNumberInput 只接受 "." 的输入一致），
+        /// 不受系统区域设置影响。
+        /// </summary>
+        public static string FormatNumber(float value, int decimals = 2)
+        {
+            if (decimals < 0) decimals = 0;
+            if (decimals > 6) decimals = 6;
+            // 先按指定位数做舍入，再切掉尾部 0；float 的 12.600000381 这类尾巴不会漏出来。
+            double rounded = Math.Round(value, decimals, MidpointRounding.AwayFromZero);
+            if (rounded == 0) return "0"; // 避免 "-0"
+            return rounded.ToString("0." + new string('#', decimals), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        public static string FormatNumber(double value, int decimals = 2)
+            => FormatNumber((float)value, decimals);
+
+        // ============================================================
         // 5. Drawing Helpers
         // ============================================================
 

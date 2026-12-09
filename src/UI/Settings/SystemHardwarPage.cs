@@ -257,7 +257,9 @@ namespace LiteMonitor.src.UI.SettingsPage
             // 只有在用户真实输入时（_suppress 为 false）才改锁定状态，避免回填触发。
             void AddCalib(string key, string unit, string lockKey, Func<float> get, Action<float> set)
             {
-                var input = new LiteNumberInput(((int)(get?.Invoke() ?? 0)).ToString(), unit, "", 80);
+                // 用 FormatNumber 而不是 (int) 强转：上限是 float，强转会吃掉小数（12.6 → 12、1.6 → 1），
+                // 用户看到整数会以为自己填的小数被丢掉了。最多 2 位小数、去掉末尾 0。
+                var input = new LiteNumberInput(UIUtils.FormatNumber(get?.Invoke() ?? 0), unit, "", 80);
                 input.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
 
                 bool suppress = false;
@@ -302,7 +304,7 @@ namespace LiteMonitor.src.UI.SettingsPage
                 RegisterRefresh(() =>
                 {
                     suppress = true;
-                    input.Inner.Text = ((int)(get?.Invoke() ?? 0)).ToString();
+                    input.Inner.Text = UIUtils.FormatNumber(get?.Invoke() ?? 0);
                     locked = Config?.IsMaxLocked(key) ?? false;
                     ApplyLockVisual();
                     suppress = false;

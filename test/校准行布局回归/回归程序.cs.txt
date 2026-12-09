@@ -4,6 +4,7 @@ using System.Windows.Forms;
 using LiteMonitor;
 using LiteMonitor.src.Core;
 using LiteMonitor.src.UI.Controls;
+using LiteMonitor.src.UI.SettingsPage;
 
 namespace 校准行布局回归
 {
@@ -20,6 +21,113 @@ namespace 校准行布局回归
         {
             if (ok) { _pass++; }
             else { _fail++; Console.WriteLine("FAIL " + name + (detail.Length > 0 ? " :: " + detail : "")); }
+        }
+
+        // 校准区的上限是 float，回填时若用 (int) 强转会吃掉小数（12.6 → 12、1.6 → 1），
+        // 若直接用 ToString() 又会带出浮点尾巴（9.1f → 9.10000038146973）。
+        // UIUtils.FormatNumber 统一成「最多 2 位小数、去掉末尾 0」，这里把它钉住。
+        private static void CheckNumberFormatting()
+        {
+            Check("FormatNumber 整数不带小数点", UIUtils.FormatNumber(5000f) == "5000", UIUtils.FormatNumber(5000f));
+            Check("FormatNumber 保留一位小数", UIUtils.FormatNumber(12.6f) == "12.6", UIUtils.FormatNumber(12.6f));
+            Check("FormatNumber 保留两位小数", UIUtils.FormatNumber(1.32f) == "1.32", UIUtils.FormatNumber(1.32f));
+            Check("FormatNumber 四舍五入到 2 位", UIUtils.FormatNumber(1.3238525f) == "1.32", UIUtils.FormatNumber(1.3238525f));
+            Check("FormatNumber 吃掉浮点尾巴", UIUtils.FormatNumber(9.1f) == "9.1", UIUtils.FormatNumber(9.1f));
+            Check("FormatNumber 零就是 0", UIUtils.FormatNumber(0f) == "0", UIUtils.FormatNumber(0f));
+            Check("FormatNumber 负零归一", UIUtils.FormatNumber(-0.0f) == "0", UIUtils.FormatNumber(-0.0f));
+            Check("FormatNumber 负数保留符号", UIUtils.FormatNumber(-2.5f) == "-2.5", UIUtils.FormatNumber(-2.5f));
+            Check("FormatNumber 不做千分位", UIUtils.FormatNumber(12345f) == "12345", UIUtils.FormatNumber(12345f));
+            Check("FormatNumber 0 位小数", UIUtils.FormatNumber(12.6f, 0) == "13", UIUtils.FormatNumber(12.6f, 0));
+            Check("FormatNumber 1 位小数", UIUtils.FormatNumber(12.345f, 1) == "12.3", UIUtils.FormatNumber(12.345f, 1));
+            Check("FormatNumber double 重载", UIUtils.FormatNumber(9.1d) == "9.1", UIUtils.FormatNumber(9.1d));
+            // 小数点是 "."，不受系统区域设置影响（有些区域会写成 "12,6"，而输入框只认 "."）。
+            Check("FormatNumber 用点号做小数点", !UIUtils.FormatNumber(12.6f).Contains(","), UIUtils.FormatNumber(12.6f));
+
+            // 真实默认值的回归：改动前 1.6 显示成 1、20 显示成 20，Bat/CPU 电压都会被截。
+            Check("默认 CPU 电压上限显示 1.6", UIUtils.FormatNumber(1.6f) == "1.6", UIUtils.FormatNumber(1.6f));
+            Check("默认电池电压上限显示 20", UIUtils.FormatNumber(20f) == "20", UIUtils.FormatNumber(20f));
+            Check("电池电压 12.6 不被截", UIUtils.FormatNumber(12.6f) != "12", UIUtils.FormatNumber(12.6f));
+        }
+
+        // 上面的断言只覆盖格式化函数本身。这里再走一遍真实路径：
+        // 实例化真正的 SystemHardwarPage，把 Config 里的上限设成带小数的值，
+        // 经 SetContext 触发回填，再从控件树里读出输入框实际显示的文本。
+        // 这样「设置页显示小数」不靠肉眼截图，也能被机器盯住。
+        private static void CheckRealPageDisplay()
+        {
+            var cfg = new Settings
+            {
+                RecordedMaxBatVoltage = 12.6f,
+                RecordedMaxCpuVoltage = 1.6f,
+                RecordedMaxCpuClock = 5000,
+                RecordedMaxCpuPower = 87.5f,
+            };
+
+            SystemHardwarPage page;
+            try
+            {
+                page = new SystemHardwarPage();
+            }
+            catch (Exception ex)
+            {
+                Check("真实设置页可实例化", false, ex.GetType().Name + ": " + ex.Message);
+                return;
+            }
+
+            Check("真实设置页可实例化", true);
+            // 只用 Config 触发回填，主窗体与 UIController 传 null 即可（页面在 SetContext 里不碰它们）
+            page.SetContext(cfg, null!, null!);
+            page.PerformLayout();
+
+            CheckPageShows(page, "Items.BAT.Voltage", "12.6");
+            CheckPageShows(page, "Items.CPU.Voltage", "1.6");
+            CheckPageShows(page, "Items.CPU.Clock", "5000");
+            CheckPageShows(page, "Items.CPU.Power", "87.5");
+        }
+
+        // 在真实设置页里按语言键找到校准行，取它右侧数字输入框的显示文本。
+        private static void CheckPageShows(Control root, string langKey, string expected)
+        {
+            string label = LanguageManager.T(langKey);
+            var found = FindItem(root, label);
+            if (found == null)
+            {
+                Check("真实页能找到校准行 " + langKey, false, "未找到标签为 '" + label + "' 的行");
+                return;
+            }
+
+            var input = FindNumberInput(found);
+            if (input == null)
+            {
+                Check("真实页校准行有数字框 " + langKey, false);
+                return;
+            }
+
+            string actual = input.Inner.Text;
+            Check("真实页 " + label + " 显示 " + expected, actual == expected,
+                "实际='" + actual + "'");
+        }
+
+        private static LiteSettingsItem? FindItem(Control root, string label)
+        {
+            if (root is LiteSettingsItem item && item.Label != null && item.Label.Text == label) return item;
+            foreach (Control child in root.Controls)
+            {
+                var hit = FindItem(child, label);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        private static LiteNumberInput? FindNumberInput(Control root)
+        {
+            if (root is LiteNumberInput input) return input;
+            foreach (Control child in root.Controls)
+            {
+                var hit = FindNumberInput(child);
+                if (hit != null) return hit;
+            }
+            return null;
         }
 
         [STAThread]
@@ -76,6 +184,9 @@ namespace 校准行布局回归
                     }
                 }
             }
+
+            CheckNumberFormatting();
+            CheckRealPageDisplay();
 
             Console.WriteLine($"PASS={_pass} FAIL={_fail}");
             Console.WriteLine(_fail == 0 ? "ALL-OK" : "HAS-FAILURE");
