@@ -1,0 +1,208 @@
+using System;
+using System.Collections.Generic;
+using LiteMonitor;
+
+// 任务栏双行分列规则回归：验证 TaskbarPairing 的「两两一组」与「换列留空位」语义。
+internal static class Program
+{
+    private static int _pass;
+    private static int _fail;
+
+    private static void Check(string name, bool ok)
+    {
+        if (ok) { _pass++; return; }
+        _fail++;
+        Console.WriteLine("FAIL: " + name);
+    }
+
+    private static void CheckSeq(string name, int[] actual, int[] expected)
+    {
+        bool ok = actual.Length == expected.Length;
+        if (ok)
+        {
+            for (int i = 0; i < actual.Length; i++)
+            {
+                if (actual[i] != expected[i]) { ok = false; break; }
+            }
+        }
+
+        if (!ok)
+        {
+            Console.WriteLine("FAIL: " + name + " 期望 [" + string.Join(",", expected) + "] 实际 [" + string.Join(",", actual) + "]");
+            _fail++;
+            return;
+        }
+        _pass++;
+    }
+
+    private static void CheckFlags(string name, bool[] actual, bool[] expected)
+    {
+        bool ok = actual.Length == expected.Length;
+        if (ok)
+        {
+            for (int i = 0; i < actual.Length; i++)
+            {
+                if (actual[i] != expected[i]) { ok = false; break; }
+            }
+        }
+
+        if (!ok)
+        {
+            Console.WriteLine("FAIL: " + name + " 期望 [" + string.Join(",", expected) + "] 实际 [" + string.Join(",", actual) + "]");
+            _fail++;
+            return;
+        }
+        _pass++;
+    }
+
+    private static void TestDefaults()
+    {
+        // 无换列标记：严格两两一组
+        var keys = new List<string> { "A", "B", "C", "D", "E" };
+        var breaks = new List<bool> { false, false, false, false, false };
+        var cols = TaskbarPairing.BuildColumnIndex(keys, breaks);
+        CheckSeq("默认分列 5 项", cols, new[] { 0, 0, 1, 1, 2 });
+
+        var last = TaskbarPairing.BuildColumnLastFlags(cols);
+        CheckFlags("默认分组末尾", last, new[] { false, true, false, true, true });
+
+        var half = TaskbarPairing.BuildHalfTopFlags(cols, breaks);
+        CheckFlags("默认无留空列", half, new[] { false, false, false, false, false });
+
+        // 空输入
+        Check("空列表列索引", TaskbarPairing.BuildColumnIndex(new List<string>(), new List<bool>()).Length == 0);
+        Check("空列表分组末尾", TaskbarPairing.BuildColumnLastFlags(Array.Empty<int>()).Length == 0);
+        Check("null 列索引", TaskbarPairing.BuildColumnIndex(null, null).Length == 0);
+        Check("null 标记数组", TaskbarPairing.BuildColumnLastFlags(null).Length == 0);
+
+        // 单项
+        var one = TaskbarPairing.BuildColumnIndex(new List<string> { "A" }, new List<bool> { false });
+        CheckSeq("单项分列", one, new[] { 0 });
+        CheckFlags("单项末位", TaskbarPairing.BuildColumnLastFlags(one), new[] { true });
+        Check("单项不是留空列", !TaskbarPairing.BuildHalfTopFlags(one, new List<bool> { false })[0]);
+    }
+
+    private static void TestBreakAfterFirst()
+    {
+        // A 之后换列：A 独占一列，下排留空
+        var keys = new List<string> { "A", "B", "C", "D" };
+        var breaks = new List<bool> { true, false, false, false };
+        var cols = TaskbarPairing.BuildColumnIndex(keys, breaks);
+        CheckSeq("A 后换列", cols, new[] { 0, 1, 1, 2 });
+
+        var last = TaskbarPairing.BuildColumnLastFlags(cols);
+        CheckFlags("A 后换列分组末尾", last, new[] { true, false, true, true });
+
+        var half = TaskbarPairing.BuildHalfTopFlags(cols, breaks);
+        CheckFlags("A 后换列留空", half, new[] { true, false, false, false });
+    }
+
+    private static void TestBreakAfterSecond()
+    {
+        // 第二项之后换列：这一列本来就是满的，不该被当成留空列
+        var keys = new List<string> { "A", "B", "C", "D" };
+        var breaks = new List<bool> { false, true, false, false };
+        var cols = TaskbarPairing.BuildColumnIndex(keys, breaks);
+        CheckSeq("B 后换列", cols, new[] { 0, 0, 1, 1 });
+
+        var half = TaskbarPairing.BuildHalfTopFlags(cols, breaks);
+        CheckFlags("满列换列不产生留空", half, new[] { false, false, false, false });
+    }
+
+    private static void TestConsecutiveBreaks()
+    {
+        // 连续两项都标换列：每项各自独占一列
+        var keys = new List<string> { "A", "B", "C" };
+        var breaks = new List<bool> { true, true, false };
+        var cols = TaskbarPairing.BuildColumnIndex(keys, breaks);
+        CheckSeq("连续换列", cols, new[] { 0, 1, 2 });
+
+        var half = TaskbarPairing.BuildHalfTopFlags(cols, breaks);
+        CheckFlags("连续换列都是留空列", half, new[] { true, true, false });
+
+        var last = TaskbarPairing.BuildColumnLastFlags(cols);
+        CheckFlags("连续换列末位", last, new[] { true, true, true });
+    }
+
+    private static void TestLastItemBreak()
+    {
+        // 最后一项标换列：列索引不新增，但它是留空列（下排本就空着）
+        var keys = new List<string> { "A", "B", "C" };
+        var breaks = new List<bool> { false, false, true };
+        var cols = TaskbarPairing.BuildColumnIndex(keys, breaks);
+        CheckSeq("末项换列", cols, new[] { 0, 0, 1 });
+
+        var last = TaskbarPairing.BuildColumnLastFlags(cols);
+        CheckFlags("末项换列末位", last, new[] { false, true, true });
+
+        var half = TaskbarPairing.BuildHalfTopFlags(cols, breaks);
+        CheckFlags("末项换列是留空列", half, new[] { false, false, true });
+    }
+
+    private static void TestBreakFlagsShorter()
+    {
+        // 标记数组比 key 短：缺的部分按 false 处理，不能抛异常
+        var keys = new List<string> { "A", "B", "C", "D" };
+        var breaks = new List<bool> { true };
+        var cols = TaskbarPairing.BuildColumnIndex(keys, breaks);
+        CheckSeq("短标记数组", cols, new[] { 0, 1, 1, 2 });
+
+        var half = TaskbarPairing.BuildHalfTopFlags(cols, breaks);
+        CheckFlags("短标记数组留空", half, new[] { true, false, false, false });
+    }
+
+    private static void TestLongSequence()
+    {
+        // 9 项、B 与 F 后换列
+        var keys = new List<string>();
+        var breaks = new List<bool>();
+        for (int i = 0; i < 9; i++)
+        {
+            keys.Add("K" + i);
+            breaks.Add(i == 1 || i == 5);
+        }
+
+        var cols = TaskbarPairing.BuildColumnIndex(keys, breaks);
+        CheckSeq("长序列分列", cols, new[] { 0, 0, 1, 1, 2, 2, 3, 3, 4 });
+
+        var last = TaskbarPairing.BuildColumnLastFlags(cols);
+        CheckFlags("长序列末位", last, new[] { false, true, false, true, false, true, false, true, true });
+
+        var half = TaskbarPairing.BuildHalfTopFlags(cols, breaks);
+        CheckFlags("满列换列不留空", half, new[] { false, false, false, false, false, false, false, false, false });
+    }
+
+    private static void TestColumnNumbersContiguous()
+    {
+        // 列号必须连续无空洞，否则设置页按列比较会错位
+        var keys = new List<string> { "A", "B", "C", "D", "E", "F" };
+        var breaks = new List<bool> { true, true, false, true, false, false };
+        var cols = TaskbarPairing.BuildColumnIndex(keys, breaks);
+        CheckSeq("连续无空洞", cols, new[] { 0, 1, 2, 2, 3, 3 });
+
+        int max = 0;
+        foreach (int c in cols) if (c > max) max = c;
+        Check("首列必为 0", cols[0] == 0);
+        Check("列号无空洞", new HashSet<int>(cols).Count == max + 1);
+        // 列号必须单调不减
+        bool monotonic = true;
+        for (int i = 1; i < cols.Length; i++) if (cols[i] < cols[i - 1]) { monotonic = false; break; }
+        Check("列号单调不减", monotonic);
+    }
+
+    private static int Main()
+    {
+        TestDefaults();
+        TestBreakAfterFirst();
+        TestBreakAfterSecond();
+        TestConsecutiveBreaks();
+        TestLastItemBreak();
+        TestBreakFlagsShorter();
+        TestLongSequence();
+        TestColumnNumbersContiguous();
+
+        Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
+        if (_fail == 0) Console.WriteLine("ALL-OK");
+        return _fail == 0 ? 0 : 1;
+    }
+}

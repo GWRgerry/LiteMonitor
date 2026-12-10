@@ -72,7 +72,10 @@ namespace LiteMonitor.src.SystemServices
                 IsGpuEnabled = true,
                 IsMemoryEnabled = true,
                 IsNetworkEnabled = true,
-                IsStorageEnabled = true,
+                // 存储节点按设置开关决定：第三方 DiskInfoToolkit 的设备监听线程
+                // 会在非常规 SMART 属性上空引用崩溃（上游 #664/#582/#579），
+                // 关掉后不再初始化 storage，磁盘温度/SMART 指标随之失效。
+                IsStorageEnabled = _cfg.StorageMonitorEnabled,
                 IsMotherboardEnabled = true,
                 
                 // ★★★ 优化 T0：动态开启控制器扫描 ★★★

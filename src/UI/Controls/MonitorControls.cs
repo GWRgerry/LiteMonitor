@@ -20,6 +20,9 @@ namespace LiteMonitor.src.UI.Controls
         public static readonly int X_COL3 = UIUtils.S(390); 
         public static readonly int X_COL4 = UIUtils.S(510); 
 
+        // [新增] 任务栏「换列」勾选框（放在上下箭头之后，用单字符避免撑宽）
+        public static readonly int X_COL_BREAK = X_COL4 + UIUtils.S(76);
+
         // 兼容
         public static readonly int X_ID = X_COL1;
         public static readonly int X_NAME = X_COL2;
@@ -46,10 +49,19 @@ namespace LiteMonitor.src.UI.Controls
         private LiteSortBtn _btnUp;
         private LiteSortBtn _btnDown;
 
+        // [新增] 任务栏「换列」按钮：勾上后本项之后另起一列，另一半留空位
+        private LiteCheck _chkBreak;
+        private readonly ToolTip _tipBreak = new ToolTip();
+
         private bool _isTaskbarMode = false; // 记录当前模式
+
+        // [新增] 任务栏列表的分组横线状态，由设置页在创建行时传入
+        private bool _isGroupLast = true;      // 本项是否是所在列的最后一项
+        private bool _isHalfEmptyColumn = false; // 本列下排是否被刻意留空
 
         public event EventHandler MoveUp;
         public event EventHandler MoveDown;
+        public event EventHandler? BreakChanged;
 
         // ★★★ 修改构造函数：增加 isTaskbarMode 参数 ★★★
         public MonitorItemRow(MonitorItemConfig item, bool isTaskbarMode)
@@ -142,10 +154,21 @@ namespace LiteMonitor.src.UI.Controls
             _btnUp.Click += (s, e) => MoveUp?.Invoke(this, EventArgs.Empty);
             _btnDown.Click += (s, e) => MoveDown?.Invoke(this, EventArgs.Empty);
 
+            // 8. [新增] 任务栏「换列」开关（仅任务栏模式可见）
+            //    勾上表示本项之后另起一列，于是它所在列的另一半留空位。
+            _chkBreak = new LiteCheck(item.TaskbarBreakAfter, "⇥") 
+            { Location = new Point(MonitorLayout.X_COL_BREAK, UIUtils.S(10)), Visible = false };
+            _tipBreak.SetToolTip(_chkBreak, LanguageManager.T("Menu.TaskbarBreakTip"));
+            _chkBreak.Click += (s, e) =>
+            {
+                Config.TaskbarBreakAfter = _chkBreak.Checked;
+                BreakChanged?.Invoke(this, EventArgs.Empty);
+            };
+
             this.Controls.AddRange(new Control[] { 
                 _lblId, _lblName, 
                 _inputName, _inputShort, _inputUnit, // 加在这里
-                _chkPanel, _chkTaskbar, 
+                _chkPanel, _chkTaskbar, _chkBreak,
                 _btnUp, _btnDown 
             });
 
@@ -161,12 +184,14 @@ namespace LiteMonitor.src.UI.Controls
                 _lblId.Visible = false; _lblName.Visible = true; 
                 _inputName.Visible = false; _inputShort.Visible = true;
                 _chkPanel.Visible = false; _chkTaskbar.Visible = true;
+                if (_chkBreak != null) _chkBreak.Visible = true;
             }
             else
             {
                 _lblId.Visible = true; _lblName.Visible = false;
                 _inputName.Visible = true; _inputShort.Visible = false;
                 _chkPanel.Visible = true; _chkTaskbar.Visible = false;
+                if (_chkBreak != null) _chkBreak.Visible = false;
             }
         }
 
@@ -198,11 +223,43 @@ namespace LiteMonitor.src.UI.Controls
             ApplyModeVisibility();
         }
 
+        /// <summary>
+        /// 设置页在创建行时告知它在本列中的位置，用于画双行分组线。
+        /// isGroupLast：本项是所在列（上下两行一组）的最后一项；
+        /// isHalfEmpty：本列下排被「换列」刻意留空，只有上排一项。
+        /// </summary>
+        public void SetPairing(bool isGroupLast, bool isHalfEmpty)
+        {
+            _isGroupLast = isGroupLast;
+            _isHalfEmptyColumn = isHalfEmpty;
+            this.Invalidate();
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+
+            if (!_isTaskbarMode)
+            {
+                using (var p = new Pen(UIColors.Border))
+                    e.Graphics.DrawLine(p, MonitorLayout.X_COL1, Height - 1, Width - UIUtils.S(20), Height - 1);
+                return;
+            }
+
+            int left = MonitorLayout.X_COL1;
+            int right = Width - UIUtils.S(20);
+
+            if (_isGroupLast)
+            {
+                // 组与组之间画一条明显的深色粗线，让「两行一组」的分组边界看得见
+                using (var groupPen = new Pen(UIColors.TextSub) { Width = Math.Max(1, UIUtils.S(1)) })
+                    e.Graphics.DrawLine(groupPen, left, Height - 1, right, Height - 1);
+                return;
+            }
+
+            // 组内的上下两项之间只画一条淡色细线
             using (var p = new Pen(UIColors.Border))
-                e.Graphics.DrawLine(p, MonitorLayout.X_COL1, Height - 1, Width - UIUtils.S(20), Height - 1);
+                e.Graphics.DrawLine(p, left + UIUtils.S(10), Height - 1, right - UIUtils.S(10), Height - 1);
         }
 
         public void SyncToConfig()

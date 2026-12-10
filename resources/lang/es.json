@@ -249,6 +249,10 @@
     "BatteryShowRemain": "Tiempo restante",
     "BatteryShowWh": "Capacidad (Wh)",
     "BatteryRemainRange": "Calcular hasta nivel crítico",
+    "StorageMonitor": "Monitorización SMART de discos",
+    "StorageAutoDisabledTip": "Se detectaron varios fallos de la monitorización de discos y se desactivó automáticamente. Déjala desactivada si vuelve a fallar.",
+    "TaskbarBreak": "Columna",
+    "TaskbarBreakTip": "Empezar una columna nueva después de este elemento y dejar vacía la otra mitad (solo modo de dos líneas de la barra de tareas)",
     "BatteryTextTip": "⚠️Solo se muestra si hay batería conectada.",
 
     "__Comment_Page6__": "--- 6. Plugins (PluginPage) ---",

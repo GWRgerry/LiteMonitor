@@ -249,6 +249,10 @@
     "BatteryShowRemain": "남은 시간 표시",
     "BatteryShowWh": "잔량 (Wh) 표시",
     "BatteryRemainRange": "중요 배터리 잔량까지만 계산",
+    "StorageMonitor": "디스크 SMART 모니터링",
+    "StorageAutoDisabledTip": "디스크 모니터링 충돌이 여러 번 감지되어 자동으로 껐습니다. 다시 충돌하면 꺼 둔 상태를 유지하세요.",
+    "TaskbarBreak": "열 바꿈",
+    "TaskbarBreakTip": "이 항목 뒤에서 새 열을 시작해 같은 열의 나머지 절반을 비워 둡니다(작업 표시줄 2줄 모드 전용)",
     "BatteryTextTip": "⚠️배터리가 연결된 경우에만 표시됩니다",
 
     "__Comment_Page6__": "--- 6. 플러그인 (PluginPage) ---",

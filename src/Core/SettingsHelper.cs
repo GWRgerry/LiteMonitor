@@ -33,6 +33,10 @@ namespace LiteMonitor
 
             if (s.GroupAliases == null) s.GroupAliases = new Dictionary<string, string>();
 
+            // 存储监控崩溃护栏：崩过两次 DiskInfoToolkit 就自动关掉存储监控，
+            // 避免用户每次开机都被第三方库的空引用崩掉（上游 #664/#582/#579）。
+            StorageCrashGuard.Apply(s);
+
             // 1. Check if new install
             if (s.MonitorItems == null || s.MonitorItems.Count == 0)
             {

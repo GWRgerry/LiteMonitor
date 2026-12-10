@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Threading;
+using LiteMonitor;
+using LiteMonitor.src.Core;
+
+// 任务栏「换列留空」布局回归：直接调用真实的 HorizontalLayout.Build，
+// 验证留空列不会被压成 0 宽、上排保持顶部对齐、下排为空。
+internal static class Program
+{
+    private static int _pass;
+    private static int _fail;
+
+    private static void Check(string name, bool ok)
+    {
+        if (ok) { _pass++; return; }
+        _fail++;
+        Console.WriteLine("FAIL: " + name);
+    }
+
+    private static MetricItem Item(string key)
+    {
+        return new MetricItem
+        {
+            Key = key,
+            Label = key,
+            ShortLabel = key.Split('.')[1],
+            Value = 50f,
+            DisplayValue = 50f
+        };
+    }
+
+    private static HorizontalLayout MakeLayout(Settings cfg)
+    {
+        var theme = ThemeManager.Current;
+        return new HorizontalLayout(theme, 0, LayoutMode.Taskbar, cfg);
+    }
+
+    private static void TestNormalPair(Settings cfg)
+    {
+        // 一列上下两个：正常双行，两个 Bounds 都要有高度
+        var cols = new List<Column>
+        {
+            new Column { Top = Item("CPU.Load"), Bottom = Item("CPU.Temp") }
+        };
+        var layout = MakeLayout(cfg);
+        int h = layout.Build(cols, 40);
+
+        var c = cols[0];
+        Check("普通列宽度大于 0", c.ColumnWidth > 0);
+        Check("普通列上排有高度", c.BoundsTop.Height > 0);
+        Check("普通列下排有高度", c.BoundsBottom.Height > 0);
+        Check("普通列上排在下排之上", c.BoundsTop.Bottom <= c.BoundsBottom.Top + 2);
+        Check("普通列上排不贴顶铺满整列", c.BoundsTop.Height < c.Bounds.Height);
+        Check("布局总高为两行", h > 0);
+    }
+
+    private static void TestHalfEmptyColumn(Settings cfg)
+    {
+        // 只有上排、并标记 TopAlignTop（用户勾了「换列」）：下排必须为空
+        var cols = new List<Column>
+        {
+            new Column { Top = Item("CPU.Load"), Bottom = null, TopAlignTop = true },
+            new Column { Top = Item("MEM.Load"), Bottom = Item("GPU.Load") }
+        };
+        var layout = MakeLayout(cfg);
+        layout.Build(cols, 40);
+
+        var empty = cols[0];
+        Check("留空列宽度大于 0", empty.ColumnWidth > 0);
+        Check("留空列下排为 Empty", empty.BoundsBottom == Rectangle.Empty);
+        Check("留空列上排有高度", empty.BoundsTop.Height > 0);
+        Check("留空列上排高度小于整列", empty.BoundsTop.Height < empty.Bounds.Height);
+
+        var normal = cols[1];
+        Check("后续列仍有上下两排", normal.BoundsTop.Height > 0 && normal.BoundsBottom.Height > 0);
+        Check("留空列不挤压后续列", normal.ColumnWidth > 0);
+        Check("两列不重叠", empty.Bounds.Right <= normal.Bounds.Left);
+    }
+
+    private static void TestTopOnlyWithoutFlag(Settings cfg)
+    {
+        // 只有上排但没标记（历史行为）：整列垂直居中，上排占满整列
+        var cols = new List<Column>
+        {
+            new Column { Top = Item("CPU.Load"), Bottom = null, TopAlignTop = false }
+        };
+        var layout = MakeLayout(cfg);
+        layout.Build(cols, 40);
+
+        var c = cols[0];
+        Check("未标记时下排仍有区域", c.BoundsBottom.Height > 0);
+        Check("未标记时保留双行视口", c.Bounds.Height > c.BoundsTop.Height);
+        Check("未标记时上下两排不重叠", c.BoundsTop.Bottom <= c.BoundsBottom.Top + 2);
+    }
+
+    private static void TestAllHalfEmpty(Settings cfg)
+    {
+        // 全部都是留空列：每列都要保留宽度，不能塌成一条线
+        var cols = new List<Column>();
+        for (int i = 0; i < 5; i++)
+            cols.Add(new Column { Top = Item("CPU.Load"), Bottom = null, TopAlignTop = true });
+
+        var layout = MakeLayout(cfg);
+        layout.Build(cols, 40);
+
+        bool allWide = true;
+        bool allEmptyBottom = true;
+        for (int i = 0; i < cols.Count; i++)
+        {
+            if (cols[i].ColumnWidth <= 0) allWide = false;
+            if (cols[i].BoundsBottom != Rectangle.Empty) allEmptyBottom = false;
+        }
+        Check("5 个留空列都保留宽度", allWide);
+        Check("5 个留空列下排都为空", allEmptyBottom);
+
+        bool inOrder = true;
+        for (int i = 1; i < cols.Count; i++)
+        {
+            if (cols[i].Bounds.Left < cols[i - 1].Bounds.Right) inOrder = false;
+        }
+        Check("留空列按顺序排列不重叠", inOrder);
+        Check("整体宽度为 5 列之和加间隔", layout.PanelWidth > cols[0].ColumnWidth * 5);
+    }
+
+    private static void TestPanelModeUnaffected(Settings cfg)
+    {
+        // 面板模式（非任务栏）不应受这个标记影响
+        var cols = new List<Column>
+        {
+            new Column { Top = Item("CPU.Load"), Bottom = null, TopAlignTop = true }
+        };
+        var layout = new HorizontalLayout(ThemeManager.Current, 0, LayoutMode.Horizontal, cfg);
+        layout.Build(cols, 40);
+
+        var c = cols[0];
+        Check("面板模式上排有高度", c.BoundsTop.Height > 0);
+        Check("面板模式仍然保留上排视口", c.BoundsTop.Width == c.ColumnWidth);
+    }
+
+    private static int Main()
+    {
+        int rc = 1;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                var cfg = new Settings
+                {
+                    TaskbarSingleLine = false,
+                    HorizontalFollowsTaskbar = false
+                };
+
+                TestNormalPair(cfg);
+                TestHalfEmptyColumn(cfg);
+                TestTopOnlyWithoutFlag(cfg);
+                TestAllHalfEmpty(cfg);
+                TestPanelModeUnaffected(cfg);
+
+                Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
+                if (_fail == 0) Console.WriteLine("ALL-OK");
+                rc = _fail == 0 ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("EXCEPTION: " + ex);
+                rc = 2;
+            }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        return rc;
+    }
+}

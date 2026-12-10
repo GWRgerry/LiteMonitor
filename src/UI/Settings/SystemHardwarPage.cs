@@ -195,6 +195,28 @@ namespace LiteMonitor.src.UI.SettingsPage
             _cbFanCase = (LiteComboBox)group.AddCombo(this, "Items.CASE.Fan", new List<string> { strAuto },
                 () => Config?.PreferredCaseFan ?? strAuto, v => { if (Config != null) Config.PreferredCaseFan = (v == strAuto ? "" : v); });
 
+            // 存储（磁盘 SMART）监控总开关。
+            // 关掉后不再初始化 LHM 的 storage 节点：磁盘温度/SMART 指标失效，
+            // 但能避开 DiskInfoToolkit 设备监听线程的空引用崩溃（上游 #664/#582/#579），
+            // 也让外接硬盘盒/Raid 柜不再因开机扫描被反复重连（#455）。
+            var chkStorage = group.AddToggle(this,
+                "Menu.StorageMonitor",
+                () => Config?.StorageMonitorEnabled ?? true,
+                v =>
+                {
+                    if (Config == null) return;
+                    Config.StorageMonitorEnabled = v;
+                    // 用户手动重新打开 = 承认要继续用，清掉自动降级标记，否则下次启动又被关掉。
+                    if (v) Config.StorageMonitorAutoDisabled = false;
+                });
+
+            // 被自动降级过就在这里说清楚原因，避免用户以为磁盘监控凭空消失。
+            // 文案是「键 → 文案」查表，卡片重建时按当前状态取一次。
+            if (Config?.StorageMonitorAutoDisabled == true)
+            {
+                group.AddHint(LanguageManager.T("Menu.StorageAutoDisabledTip"));
+            }
+
             AddGroupToPage(group);
 
             // 电池卡片：只剩「剩余时间按可用区间算」这个开关。
@@ -243,7 +265,7 @@ namespace LiteMonitor.src.UI.SettingsPage
                 input.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
 
                 bool suppress = false;
-                bool locked = Config?.IsMaxLocked(key) ?? false;
+                bool locked = Config?.IsMaxLocked(lockKey) ?? false;
 
                 var btnLock = new LiteButton(locked ? LanguageManager.T("Menu.MaxLocked") : LanguageManager.T("Menu.MaxLock"), false)
                 {
@@ -267,7 +289,7 @@ namespace LiteMonitor.src.UI.SettingsPage
                     bool shouldLock = val > 0;
                     if (shouldLock == locked) return;
 
-                    Config.SetMaxLocked(key, shouldLock);
+                    Config.SetMaxLocked(lockKey, shouldLock);
                     locked = shouldLock;
                     ApplyLockVisual();
                 };
@@ -276,7 +298,7 @@ namespace LiteMonitor.src.UI.SettingsPage
                 {
                     if (Config == null) return;
                     locked = !locked;
-                    Config.SetMaxLocked(key, locked);
+                    Config.SetMaxLocked(lockKey, locked);
                     ApplyLockVisual();
                 };
 
@@ -285,7 +307,7 @@ namespace LiteMonitor.src.UI.SettingsPage
                 {
                     suppress = true;
                     input.Inner.Text = UIUtils.FormatNumber(get?.Invoke() ?? 0);
-                    locked = Config?.IsMaxLocked(key) ?? false;
+                    locked = Config?.IsMaxLocked(lockKey) ?? false;
                     ApplyLockVisual();
                     suppress = false;
                 });

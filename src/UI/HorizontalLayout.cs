@@ -163,8 +163,18 @@ namespace LiteMonitor
                         col.BoundsBottom = Rectangle.Empty;
                     } else {
                         // 双行模式
-                        col.BoundsTop = new Rectangle(x, col.Bounds.Y + s.VOff + fixOffset, col.ColumnWidth, _rowH - s.VOff);
-                        col.BoundsBottom = new Rectangle(x, col.Bounds.Y + _rowH - s.VOff + fixOffset, col.ColumnWidth, _rowH);
+                        if (col.TopAlignTop && col.Bottom == null)
+                        {
+                            // 用户在这里勾了「换列」：本列只剩上排一项，下排是刻意留的空位。
+                            // 因此上排保持原位（不整列居中），绘制时也不会把这一项拉到中间。
+                            col.BoundsTop = new Rectangle(x, col.Bounds.Y + s.VOff + fixOffset, col.ColumnWidth, _rowH - s.VOff);
+                            col.BoundsBottom = Rectangle.Empty;
+                        }
+                        else
+                        {
+                            col.BoundsTop = new Rectangle(x, col.Bounds.Y + s.VOff + fixOffset, col.ColumnWidth, _rowH - s.VOff);
+                            col.BoundsBottom = new Rectangle(x, col.Bounds.Y + _rowH - s.VOff + fixOffset, col.ColumnWidth, _rowH);
+                        }
                     }
                 }
                 else
@@ -391,5 +401,11 @@ namespace LiteMonitor
         // ★★ B 方案新增：上下行布局由 Layout 计算，不再由 Renderer 处理
         public Rectangle BoundsTop = Rectangle.Empty;
         public Rectangle BoundsBottom = Rectangle.Empty;
+
+        /// <summary>
+        /// 任务栏双行模式下，本列只有上排一项且用户要求「换列」留空位时为 true。
+        /// 此时绘制走上排对齐（而不是整列垂直居中），下半格保持空位。
+        /// </summary>
+        public bool TopAlignTop;
     }
 }

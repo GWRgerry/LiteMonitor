@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>任务栏留空列回归</AssemblyName>
+    <RootNamespace>任务栏留空列回归</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="回归程序.cs.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="LiteMonitor">
+      <HintPath>..\..\bin\Release\net8.0-windows\LiteMonitor.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <PackageReference Include="System.Text.Json" Version="9.0.10" />
+  </ItemGroup>
+</Project>

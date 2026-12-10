@@ -161,17 +161,58 @@ namespace LiteMonitor.src.Core
             try
             {
                 var style = Font.Bold ? FontStyle.Bold : FontStyle.Regular;
-                FontTitle = new Font(Font.Family, (float)Font.Title, style);
-                FontGroup = new Font(Font.Family, (float)Font.Group, style);
-                FontItem = new Font(Font.Family, (float)Font.Item, style);
-                
+                var newTitle = new Font(Font.Family, (float)Font.Title, style);
+                var newGroup = new Font(Font.Family, (float)Font.Group, style);
+                var newItem = new Font(Font.Family, (float)Font.Item, style);
+
                 var valueFamily = string.IsNullOrWhiteSpace(Font.ValueFamily) ? Font.Family : Font.ValueFamily;
-                FontValue = new Font(valueFamily, (float)Font.Value, style);
+                var newValue = new Font(valueFamily, (float)Font.Value, style);
+
+                // 先建新的、再换引用、最后才释放旧的。
+                // 反过来的顺序（先 Dispose 后赋值）会让字段短暂指向已释放的字体，
+                // 若渲染线程正好在这个窗口里调 Font.GetHeight，就会抛
+                // 「Parameter is not valid.」（上游 issue #574）。
+                var oldTitle = FontTitle;
+                var oldGroup = FontGroup;
+                var oldItem = FontItem;
+                var oldValue = FontValue;
+
+                FontTitle = newTitle;
+                FontGroup = newGroup;
+                FontItem = newItem;
+                FontValue = newValue;
+
+                DisposeIfOwned(oldTitle);
+                DisposeIfOwned(oldGroup);
+                DisposeIfOwned(oldItem);
+                DisposeIfOwned(oldValue);
             }
             catch
             {
                 FontTitle = FontGroup = FontItem = FontValue = SystemFonts.CaptionFont;
             }
+        }
+
+        /// <summary>只释放真正归我们所有的字体；系统字体是共享单例，绝不能释放。</summary>
+        private static void DisposeIfOwned(Font font)
+        {
+            if (font == null) return;
+            if (ReferencesSystemFont(font)) return;
+            try { font.Dispose(); } catch { }
+        }
+
+        /// <summary>字体是否就是某个 SystemFonts 单例（按引用比较）。</summary>
+        public static bool ReferencesSystemFont(Font font)
+        {
+            if (font == null) return false;
+            if (ReferenceEquals(font, SystemFonts.CaptionFont)) return true;
+            if (ReferenceEquals(font, SystemFonts.DefaultFont)) return true;
+            if (ReferenceEquals(font, SystemFonts.MenuFont)) return true;
+            if (ReferenceEquals(font, SystemFonts.MessageBoxFont)) return true;
+            if (ReferenceEquals(font, SystemFonts.SmallCaptionFont)) return true;
+            if (ReferenceEquals(font, SystemFonts.StatusFont)) return true;
+            if (ReferenceEquals(font, SystemFonts.IconTitleFont)) return true;
+            return font.IsSystemFont;
         }
         public void Scale(float dpiScale, float userScale)
         {
@@ -182,22 +223,45 @@ namespace LiteMonitor.src.Core
             var valueFamily = string.IsNullOrWhiteSpace(Font.ValueFamily) ? Font.Family : Font.ValueFamily;
             float f = userScale <= 0 ? 1.0f : userScale;
 
-            // ★★★ 关键：先销毁旧的缩放字体，防止句柄泄露 ★★★
-            DisposeFonts(); 
+            // 先把新比例的字体建出来，再切换引用，最后才释放旧字体。
+            // 若按「先 Dispose 后赋值」的顺序，渲染线程可能正好在中间窗口里
+            // 拿已释放的字体调 Font.GetHeight，抛「Parameter is not valid.」（上游 #574）。
+            var newTitle = new Font(Font.Family, (float)Font.Title * f, style);
+            var newGroup = new Font(Font.Family, (float)Font.Group * f, style);
+            var newItem = new Font(Font.Family, (float)Font.Item * f, style);
+            var newValue = new Font(valueFamily, (float)Font.Value * f, style);
 
-            // 创建新比例的字体
-            FontTitle = new Font(Font.Family, (float)Font.Title * f, style);
-            FontGroup = new Font(Font.Family, (float)Font.Group * f, style);
-            FontItem = new Font(Font.Family, (float)Font.Item * f, style);
-            FontValue = new Font(valueFamily, (float)Font.Value * f, style);
+            var oldTitle = FontTitle;
+            var oldGroup = FontGroup;
+            var oldItem = FontItem;
+            var oldValue = FontValue;
+
+            FontTitle = newTitle;
+            FontGroup = newGroup;
+            FontItem = newItem;
+            FontValue = newValue;
+
+            DisposeIfOwned(oldTitle);
+            DisposeIfOwned(oldGroup);
+            DisposeIfOwned(oldItem);
+            DisposeIfOwned(oldValue);
         }
         public void DisposeFonts()
         {
-            // 只有非系统字体才需要 Dispose
-            if (FontTitle != null && !FontTitle.IsSystemFont) FontTitle.Dispose();
-            if (FontGroup != null && !FontGroup.IsSystemFont) FontGroup.Dispose();
-            if (FontItem != null && !FontItem.IsSystemFont) FontItem.Dispose();
-            if (FontValue != null && !FontValue.IsSystemFont) FontValue.Dispose();
+            // 只有非系统字体才需要 Dispose；释放后必须把字段指回系统字体，
+            // 否则字段继续指向已释放对象，下一次渲染就会抛
+            // 「Parameter is not valid.」（Font.GetHeight，上游 #574）。
+            var t = FontTitle; var g = FontGroup; var i = FontItem; var v = FontValue;
+
+            FontTitle = SystemFonts.CaptionFont!;
+            FontGroup = SystemFonts.CaptionFont!;
+            FontItem = SystemFonts.CaptionFont!;
+            FontValue = SystemFonts.CaptionFont!;
+
+            DisposeIfOwned(t);
+            DisposeIfOwned(g);
+            DisposeIfOwned(i);
+            DisposeIfOwned(v);
         }
 
     }

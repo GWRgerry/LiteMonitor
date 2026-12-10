@@ -449,6 +449,45 @@ namespace LiteMonitor
                               (!forTaskbar && _cfg.HorizontalMode && _cfg.HorizontalSingleLine);
             int step = singleLine ? 1 : 2;
 
+            if (!singleLine && forTaskbar)
+            {
+                // [新增] 任务栏双行：允许用户用「换列」标记在两列之间插入空位。
+                // 分列规则统一在 TaskbarPairing 里，设置页的分组横线用的是同一套结果。
+                var keys = new List<string>(items.Count);
+                var breaks = new List<bool>(items.Count);
+                foreach (var it in items)
+                {
+                    keys.Add(it.Key);
+                    breaks.Add(it.TaskbarBreakAfter);
+                }
+
+                var colIndexOf = TaskbarPairing.BuildColumnIndex(keys, breaks);
+                var halfTop = TaskbarPairing.BuildHalfTopFlags(colIndexOf, breaks);
+
+                Column? cur = null;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (cur == null || colIndexOf[i] != colIndexOf[i - 1])
+                    {
+                        cur = new Column();
+                        cols.Add(cur);
+                    }
+
+                    if (cur.Top == null)
+                    {
+                        cur.Top = CreateMetric(items[i]);
+                        // 被「换列」强制结束的单列：保持上排对齐，下排自行留空。
+                        if (halfTop[i]) cur.TopAlignTop = true;
+                    }
+                    else if (cur.Bottom == null)
+                    {
+                        cur.Bottom = CreateMetric(items[i]);
+                    }
+                }
+
+                return cols;
+            }
+
             for (int i = 0; i < items.Count; i += step)
             {
                 var col = new Column();

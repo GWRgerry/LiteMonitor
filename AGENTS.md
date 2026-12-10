@@ -32,17 +32,22 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 8 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`。
+- `test/` 下 10 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
   `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限；
   `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`），
-  以及 `UIUtils.FormatNumber` 的格式化结果与真实设置页控件显示文本。
+  以及 `UIUtils.FormatNumber` 的格式化结果与真实设置页控件显示文本；
+  `任务栏分列回归` 覆盖 `TaskbarPairing` 的两两分组与「换列」语义；
+  `任务栏留空列回归` 直接调用 `HorizontalLayout.Build`，验证「换列留空」列不会被压成 0 宽、
+  下排为 `Rectangle.Empty`、上排保持顶部对齐，且面板模式不受该标记影响。
 
 ```powershell
 dotnet run --project test/电池回归/电池回归.csproj -c Release
 dotnet run --project test/每核占用回归/每核占用回归.csproj -c Release   # 139 项断言
 dotnet run --project test/刷新率回归/刷新率回归.csproj -c Release       # 43 项断言
 dotnet run --project test/校准行布局回归/校准行布局回归.csproj -c Release  # 146 项断言
+dotnet run --project test/任务栏分列回归/任务栏分列回归.csproj -c Release      # 30 项断言
+dotnet run --project test/任务栏留空列回归/任务栏留空列回归.csproj -c Release  # 22 项断言
 ```
 
 - **改 `src/Core` 或 WebServer 的公共代码时注意 `test/反馈核验`**：该工程 `EnableDefaultCompileItems=false`，
@@ -91,6 +96,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 文本类指标（`MEM.Committed`、`MEM.Virtual`、`BAT.Remain`、`BAT.Wh`）走 `src/Core/TextMetrics.cs`：`MetricUtils.GetType` 判为 `Text`，`TextValue` 由 `TextMetrics.GetText(key)` 提供且 `Value = null`，**不参与数值平滑**；进度条只有在 `TextMetrics.GetUsageRatio(key)` 返回非空（真有「已用/总量」比例，如 `MEM.Committed`/`MEM.Virtual`）时才画。新增此类键必须同时登记到 `InitDefaultItems`、`Keys` 数组与 9 份语言包，并确认 `UIGroup` 落点（`MEM.Committed`/`MEM.Virtual` 归 `HOST`）。
 - FPS 是**反向指标**：`MetricUtils.GetState` 中低于 `Thresholds.Fps.Crit` 判红、低于 `Warn` 判黄（默认 30/45），不要把它放回「自适应百分比越高越红」的分支。
 - 电池文本项的两个开关（`Settings.BatteryShowRemain`、`Settings.BatteryShowWh`）与可见性是双向同步的：改开关后调 `SyncBatteryTextVisibility()`，直接改 `VisibleInPanel` 后调 `SyncBatteryTextSwitchesFromItems()`，两边不要各写一套判断。
+- 任务栏双行分列只有一处规则：`src/Core/TaskbarPairing.cs`。任务栏双行模式下已勾选项按 `TaskbarSortIndex` 顺序**两两并一列**；
+  某项勾了「换列」（`MonitorItemConfig.TaskbarBreakAfter`）就在它之后结束当前列、另起一列，那一列只剩上排一项、下排留空位。
+  `BuildColumnIndex`/`BuildColumnLastFlags`/`BuildHalfTopFlags` 同时供设置页分组横线与 `UIController.BuildColumnsCore` 使用，
+  不要在两端各写一套判断。留空列必须靠 `Column.TopAlignTop` 让布局层与绘制层把它当「只画上排」，
+  不要试图塞一个 `Top = null` 的空列——`col.ColumnWidth = Math.Max(widthTop, widthBottom)` 会把它压成 0 宽。
+  这个标记是逐项布尔字段，不走 `SettingsHelper` 标准键白名单，不需要新增 `MonitorItemConfig` 键。
 - 任务栏「每核心 CPU 占用」条带（`src/UI/CpuCoreBarGeometry.cs` + `TaskbarRenderer.DrawCpuCores`）：条带是**合成列**（`Key = CPU.Cores`），不写回 `MonitorItems`，因此不要试图用 `MonitorItemConfig` 或标准键白名单去配置它；开关是 `Settings.TaskbarShowCpuCores`（默认 true）。几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。
 - 设置页数字输入框的回填统一走 `src/Core/UIUtils.cs` 的 `UIUtils.FormatNumber`（最多 2 位小数、去掉末尾 0、
   固定用 `.` 作小数点，InvariantCulture）。**不要写 `((int)get()).ToString()`**——上限是 float，强转会吃掉小数

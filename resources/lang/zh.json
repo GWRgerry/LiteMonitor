@@ -251,6 +251,10 @@
     "BatteryShowRemain": "显示剩余可用时间",
     "BatteryShowWh": "显示剩余容量 (Wh)",
     "BatteryRemainRange": "按关键电量算（只算到低电量提醒）",
+    "StorageMonitor": "磁盘 SMART 监控",
+    "StorageAutoDisabledTip": "检测到多次磁盘监控崩溃，已自动关闭；重新打开后若仍崩溃请保持关闭。",
+    "TaskbarBreak": "换列",
+    "TaskbarBreakTip": "勾选后本项之后另起一列：它所在列的另一半留空，相当于插入一个空位（仅在任务栏双行模式生效）",
     "BatteryTextTip": "⚠️仅在检测到电池时显示这两项，未接电池时无效果",
     
     "__Comment_Page6__": "--- 6. 插件管理 (PluginPage) ---",

@@ -250,6 +250,10 @@
     "BatteryShowRemain": "Temps restant",
     "BatteryShowWh": "Capacité (Wh)",
     "BatteryRemainRange": "Calculer jusqu'au niveau critique",
+    "StorageMonitor": "Surveillance SMART des disques",
+    "StorageAutoDisabledTip": "Des plantages répétés de la surveillance des disques ont été détectés, elle a donc été désactivée. Laissez-la désactivée si cela recommence.",
+    "TaskbarBreak": "Colonne",
+    "TaskbarBreakTip": "Commencer une nouvelle colonne après cet élément et laisser l'autre moitié vide (mode deux lignes de la barre des tâches uniquement)",
     "BatteryTextTip": "⚠️Affiché uniquement si une batterie est détectée.",
 
     "__Comment_Page6__": "--- 6. Plugins (PluginPage) ---",

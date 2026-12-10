@@ -249,6 +249,10 @@
     "BatteryShowRemain": "Restzeit anzeigen",
     "BatteryShowWh": "Restkapazität (Wh)",
     "BatteryRemainRange": "Bis kritischem Akkustand rechnen",
+    "StorageMonitor": "Disk-SMART-Überwachung",
+    "StorageAutoDisabledTip": "Wiederholte Abstürze der Datenträgerüberwachung erkannt, daher automatisch deaktiviert. Bei erneuten Abstürzen bitte deaktiviert lassen.",
+    "TaskbarBreak": "Spalte",
+    "TaskbarBreakTip": "Nach diesem Element eine neue Spalte beginnen und die andere Hälfte der Spalte leer lassen (nur Taskleisten-Zweizeilenmodus)",
     "BatteryTextTip": "⚠️Wird nur mit angeschlossenem Akku angezeigt.",
 
     "__Comment_Page6__": "--- 6. Plugins (PluginPage) ---",

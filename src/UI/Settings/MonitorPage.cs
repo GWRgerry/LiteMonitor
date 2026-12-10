@@ -260,11 +260,12 @@ namespace LiteMonitor.src.UI.SettingsPage
                     if (control is GroupBlock block)
                     {
                         block.Header.MoveUp -= GroupHeader_MoveUp; block.Header.MoveDown -= GroupHeader_MoveDown;
-                        foreach (var row in block.RowsPanel.Controls.OfType<MonitorItemRow>()) { row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown; }
+                        foreach (var row in block.RowsPanel.Controls.OfType<MonitorItemRow>()) { row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown; row.BreakChanged -= Row_BreakChanged; }
                     }
                     else if (control is MonitorItemRow row)
                     {
                         row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown;
+                        row.BreakChanged -= Row_BreakChanged;
                     }
                     _container.Controls.RemoveAt(i);
                     control.Dispose();
@@ -287,10 +288,20 @@ namespace LiteMonitor.src.UI.SettingsPage
                     if (_chkOnlyVisible.Checked)
                         items = items.Where(x => x.VisibleInTaskbar).ToList();
 
+                    // [新增] 任务栏双行分列：按「换列」标记切分上下两行一组，
+                    // 列表里在每组末尾画一条分隔线，让用户直接看出当前是怎么排的。
+                    var keys = items.Select(x => x.Key).ToList();
+                    var breaks = items.Select(x => x.TaskbarBreakAfter).ToList();
+                    var colIndexOf = TaskbarPairing.BuildColumnIndex(keys, breaks);
+                    var lastFlags = TaskbarPairing.BuildColumnLastFlags(colIndexOf);
+                    var halfTop = TaskbarPairing.BuildHalfTopFlags(colIndexOf, breaks);
+
                     for (int i = items.Count - 1; i >= 0; i--)
                     {
                         var row = new MonitorItemRow(items[i], true);
                         row.MoveUp += Row_MoveUp; row.MoveDown += Row_MoveDown;
+                        row.SetPairing(lastFlags[i], halfTop[i]);
+                        row.BreakChanged += Row_BreakChanged;
                         controlsToAdd.Add(row);
                     }
                 }
@@ -418,6 +429,24 @@ namespace LiteMonitor.src.UI.SettingsPage
         private void GroupHeader_MoveUp(object sender, EventArgs e) { if (sender is MonitorGroupHeader h && h.Tag is GroupBlock b) MoveControl(b, -1); }
         private void GroupHeader_MoveDown(object sender, EventArgs e) { if (sender is MonitorGroupHeader h && h.Tag is GroupBlock b) MoveControl(b, 1); }
         private void Row_MoveUp(object sender, EventArgs e) { if (sender is Control r) MoveControl(r, -1); }
+
+        // [新增] 用户切换某行的「换列」后，重算整个任务栏列表的分组线
+        private void Row_BreakChanged(object? sender, EventArgs e)
+        {
+            if (sender is not MonitorItemRow changed) return;
+
+            var rows = _container.Controls.Cast<Control>().Reverse().OfType<MonitorItemRow>().ToList();
+            if (rows.Count == 0) return;
+
+            var keys = rows.Select(r => r.Config.Key).ToList();
+            var breaks = rows.Select(r => r.Config.TaskbarBreakAfter).ToList();
+            var colIndexOf = TaskbarPairing.BuildColumnIndex(keys, breaks);
+            var lastFlags = TaskbarPairing.BuildColumnLastFlags(colIndexOf);
+            var halfTop = TaskbarPairing.BuildHalfTopFlags(colIndexOf, breaks);
+
+            for (int i = 0; i < rows.Count; i++)
+                rows[i].SetPairing(lastFlags[i], halfTop[i]);
+        }
         private void Row_MoveDown(object sender, EventArgs e) { if (sender is Control r) MoveControl(r, 1); }
         
         private void MoveControl(Control c, int dir)

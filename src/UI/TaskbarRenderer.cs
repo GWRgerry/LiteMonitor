@@ -45,14 +45,10 @@ namespace LiteMonitor
         {     
             var s = cfg.GetStyle();
 
-            // ★★★ 修复：先释放旧字体资源，防止 GDI 句柄泄漏 ★★★
-            if (_cachedFont != null)
-            {
-                try { _cachedFont.Dispose(); } catch { }
-                _cachedFont = null;
-            }
-
-            // 无论开关怎么变，这里拿到的永远是正确参数
+            // [Fix] UIUtils.GetFont 返回的是全局共享缓存实例，调用方不得 Dispose。
+            // 原实现先释放旧字体，实际释放的是 UIUtils._fontCache 中仍被其他控件引用的对象，
+            // 会导致缓存被污染，后续命中该缓存时抛 ObjectDisposedException。
+            // 字体生命周期统一由 UIUtils 缓存管理，这里只做引用替换。
             _cachedFont = UIUtils.GetFont(s.Font, s.Size, s.Bold);
 
             // 每核心条带渐变：开关 + 颜色点（规范化后缓存，绘制时不再解析字符串）
@@ -110,11 +106,21 @@ namespace LiteMonitor
                     continue;
                 }
 
-                // ★★★ [新增]：如果只有 Top 没有 Bottom，强制使用全高绘制（居中）
-                if (col.Top != null && col.Bottom == null && col.Bounds != Rectangle.Empty)
+                // ★★★ [新增]：只有 Top 没有 Bottom 时，默认整列全高居中绘制；
+                // 但用户勾了「换列」的列属于刻意留出下半格空位，必须保持上排对齐。
+                if (col.Top != null && col.Bottom == null)
                 {
-                    DrawItem(g, col.Top, col.Bounds, light);
-                    continue; // 处理完这个特殊情况直接跳过本次循环
+                    if (col.TopAlignTop)
+                    {
+                        if (col.BoundsTop != Rectangle.Empty) DrawItem(g, col.Top, col.BoundsTop, light);
+                        continue;
+                    }
+
+                    if (col.Bounds != Rectangle.Empty)
+                    {
+                        DrawItem(g, col.Top, col.Bounds, light);
+                        continue; // 处理完这个特殊情况直接跳过本次循环
+                    }
                 }
 
                 if (col.BoundsTop != Rectangle.Empty && col.Top != null)

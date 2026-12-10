@@ -251,6 +251,10 @@
     "BatteryShowRemain": "Show Time Left",
     "BatteryShowWh": "Show Remaining Wh",
     "BatteryRemainRange": "Stop at critical battery level",
+    "StorageMonitor": "Disk SMART monitoring",
+    "StorageAutoDisabledTip": "Repeated disk monitoring crashes were detected, so it was disabled automatically. Keep it off if crashes return.",
+    "TaskbarBreak": "Break",
+    "TaskbarBreakTip": "Start a new column after this item, leaving the other half of its column empty (taskbar two-line mode only)",
     "BatteryTextTip": "⚠️Shown only when a battery is present.",
 
     "__Comment_Page6__": "--- 6. Plugins (PluginPage) ---",

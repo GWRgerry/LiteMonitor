@@ -173,6 +173,20 @@ namespace LiteMonitor
         public List<string> LockedMaxKeys { get; set; } = new List<string>();
 
         public bool MaxLimitTipShown { get; set; } = false;
+
+        /// <summary>
+        /// 存储（磁盘 SMART）监控总开关。默认开。
+        /// 关掉后 LHM 不再初始化 storage 节点，磁盘温度/SMART 相关指标失效，
+        /// 但能避免 DiskInfoToolkit 在设备插拔监听线程里空引用崩溃（上游 #664/#582/#579），
+        /// 也避免外接硬盘盒/Raid 柜在开机时被反复重连（上游 #455）。
+        /// </summary>
+        public bool StorageMonitorEnabled { get; set; } = true;
+
+        /// <summary>
+        /// 曾经因为存储监控崩溃过、已自动降级的标记。
+        /// 为 true 时设置页把 StorageMonitorEnabled 显示成「已自动关闭」，用户可手动重新打开。
+        /// </summary>
+        public bool StorageMonitorAutoDisabled { get; set; } = false;
         
         public bool AlertTempEnabled { get; set; } = true;
         public int AlertTempThreshold { get; set; } = 80;
@@ -243,6 +257,19 @@ namespace LiteMonitor
             // 加载时必须以「显示项」页保存的可见性为准反推开关，
             // 否则用户在显示项里手动勾选/取消会在下次启动被开关静默覆盖。
             _instance.SyncBatteryTextSwitchesFromItems();
+
+            // 锁定清单兼容清理：旧版本设置页误把界面标签键（Items.CPU.Power 等）
+            // 当成上限键写进 LockedMaxKeys，而 UpdateMaxRecord 判的是 CPU.Power，
+            // 于是「锁定」没生效、上限仍被学习值覆盖。这里丢弃所有非上限键。
+            if (_instance.LockedMaxKeys != null && _instance.LockedMaxKeys.Count > 0)
+            {
+                for (int i = _instance.LockedMaxKeys.Count - 1; i >= 0; i--)
+                {
+                    string k = _instance.LockedMaxKeys[i];
+                    if (string.IsNullOrWhiteSpace(k) || k.StartsWith("Items.", StringComparison.OrdinalIgnoreCase))
+                        _instance.LockedMaxKeys.RemoveAt(i);
+                }
+            }
 
             return _instance;
         }
@@ -348,6 +375,12 @@ namespace LiteMonitor
         public int SortIndex { get; set; } = 0;
         // ★★★ 新增：任务栏独立排序索引 ★★★
         public int TaskbarSortIndex { get; set; } = 0;
+
+        // ★★★ 新增：任务栏双行模式下，本项之后立刻换列 ★★★
+        // 任务栏双行时勾选项按顺序两两并成一列（上、下各一）。
+        // 打开本开关表示该项之后另起一列，于是它所在列的另一半留空，
+        // 视觉上就是「在两项之间插入一个空位」。默认 false，老配置行为不变。
+        public bool TaskbarBreakAfter { get; set; } = false;
        
 
         // ★★★ 新增：统一的分组属性 ★★★

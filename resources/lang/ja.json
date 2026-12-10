@@ -250,6 +250,10 @@
     "BatteryShowRemain": "残り時間を表示",
     "BatteryShowWh": "残量 (Wh) を表示",
     "BatteryRemainRange": "クリティカル残量までで計算",
+    "StorageMonitor": "ディスク SMART 監視",
+    "StorageAutoDisabledTip": "ディスク監視のクラッシュが複数回検出されたため自動的に無効化しました。再発する場合は無効のままにしてください。",
+    "TaskbarBreak": "改列",
+    "TaskbarBreakTip": "この項目の後で新しい列を開始し、同じ列の残り半分を空けます（タスクバー2行モードのみ）",
     "BatteryTextTip": "⚠️バッテリー接続時のみ表示されます",
 
     "__Comment_Page6__": "--- 6. プラグイン (PluginPage) ---",
