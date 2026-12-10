@@ -33,13 +33,14 @@ dotnet build LiteMonitor.sln -c Release
 - `test/` 下 8 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
   `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限；
-  `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`）。
+  `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`），
+  以及 `UIUtils.FormatNumber` 的格式化结果与真实设置页控件显示文本。
 
 ```powershell
 dotnet run --project test/电池回归/电池回归.csproj -c Release
 dotnet run --project test/每核占用回归/每核占用回归.csproj -c Release   # 139 项断言
 dotnet run --project test/刷新率回归/刷新率回归.csproj -c Release       # 43 项断言
-dotnet run --project test/校准行布局回归/校准行布局回归.csproj -c Release  # 125 项断言
+dotnet run --project test/校准行布局回归/校准行布局回归.csproj -c Release  # 146 项断言
 ```
 
 - **改 `src/Core` 或 WebServer 的公共代码时注意 `test/反馈核验`**：该工程 `EnableDefaultCompileItems=false`，
@@ -87,6 +88,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - FPS 是**反向指标**：`MetricUtils.GetState` 中低于 `Thresholds.Fps.Crit` 判红、低于 `Warn` 判黄（默认 30/45），不要把它放回「自适应百分比越高越红」的分支。
 - 电池文本项的两个开关（`Settings.BatteryShowRemain`、`Settings.BatteryShowWh`）与可见性是双向同步的：改开关后调 `SyncBatteryTextVisibility()`，直接改 `VisibleInPanel` 后调 `SyncBatteryTextSwitchesFromItems()`，两边不要各写一套判断。
 - 任务栏「每核心 CPU 占用」条带（`src/UI/CpuCoreBarGeometry.cs` + `TaskbarRenderer.DrawCpuCores`）：条带是**合成列**（`Key = CPU.Cores`），不写回 `MonitorItems`，因此不要试图用 `MonitorItemConfig` 或标准键白名单去配置它；开关是 `Settings.TaskbarShowCpuCores`（默认 true）。几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。
+- 设置页数字输入框的回填统一走 `src/Core/UIUtils.cs` 的 `UIUtils.FormatNumber`（最多 2 位小数、去掉末尾 0、
+  固定用 `.` 作小数点，InvariantCulture）。**不要写 `((int)get()).ToString()`**——上限是 float，强转会吃掉小数
+  （12.6 → 12、1.6 → 1）；**也不要直接 `ToString()`**——float 转 double 会带出 `9.10000038146973` 这种尾巴。
+  `AddInt` 是 int 语义、保持 `ToString()` 即可；`AddDouble` 与硬件校准区（`AddCalib`）已经用它。
 - 刷新率只有一处约束：任何把 `Settings.RefreshMs` 当定时器间隔的地方都必须走 `src/Core/RefreshRate.cs`，
   不要在调用点各自写死上下限。主面板用 `ForMainPanel`（≥80 ms）、任务栏用 `ForTaskbar`（≥60 ms）、
   网页推送用 `ForWebBroadcast`（没有 60/80 ms 的历史下限，直接 clamp 到 [100, 10000]）。
