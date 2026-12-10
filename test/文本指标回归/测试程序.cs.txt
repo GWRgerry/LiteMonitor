@@ -22,6 +22,7 @@ internal static class Program
         TestFormatDuration();
         TestComputeRemain();
         TestComputeRemainInRange();
+        TestBatteryCardNoDuplicateToggles();
         TestFormatWh();
         TestFormatCommit();
         TestFormatPageFile();
@@ -448,6 +449,73 @@ internal static class Program
         // 电池文本项的两个开关默认关闭，避免默认界面出现空行
         Check("BatteryShowRemain 默认 false", !defaults.BatteryShowRemain);
         Check("BatteryShowWh 默认 false", !defaults.BatteryShowWh);
+    }
+
+    /// <summary>
+    /// 判断 JSON 文本里 key 后面跟的是「冒号 + 带引号的非空字符串」。
+    /// 用字符串查找而不是正则，避免在 .cs.txt 里再叠一层转义。
+    /// </summary>
+    private static bool HasQuotedValue(string json, string key)
+    {
+        string quoted = "\"" + key + "\"";
+        int at = json.IndexOf(quoted, StringComparison.Ordinal);
+        if (at < 0) return false;
+        int i = at + quoted.Length;
+        while (i < json.Length && (json[i] == ' ' || json[i] == '\t')) i++;
+        if (i >= json.Length || json[i] != ':') return false;
+        i++;
+        while (i < json.Length && (json[i] == ' ' || json[i] == '\t')) i++;
+        if (i >= json.Length || json[i] != '"') return false;
+        i++;
+        return i < json.Length && json[i] != '"';
+    }
+
+    /// <summary>从 exe 所在目录向上找仓库里的 resources/lang/zh.json。</summary>
+    private static string? FindLangFile()
+    {
+        var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        for (int i = 0; i < 8 && dir != null; i++)
+        {
+            string candidate = System.IO.Path.Combine(dir.FullName, "resources", "lang", "zh.json");
+            if (System.IO.File.Exists(candidate)) return candidate;
+            dir = dir.Parent;
+        }
+        return null;
+    }
+
+    // =====================================================================
+    //  11c. 「电池显示」卡片不再重复放显示开关；提示文案必须已翻译
+    //       BAT.Remain / BAT.Wh 的可见性统一由「监控项显示」页控制，
+    //       设置页再放一份会形成两个入口、两边状态互相拉扯。
+    // =====================================================================
+    private static void TestBatteryCardNoDuplicateToggles()
+    {
+        // 语言包里的键必须真有对应文案。
+        // 注意不能直接用 LanguageManager.T 断言：本回归不加载语言包，
+        // T() 会回退成「键的后缀」（Menu.BatteryTextTip → BatteryTextTip），
+        // 那样既测不出缺翻译，也会把漏翻译的 bug 掩盖掉。所以直接读 zh.json。
+        string langPath = FindLangFile();
+        Check("能定位到 zh.json", langPath != null, langPath ?? "null");
+        if (langPath != null)
+        {
+            string raw;
+            using (var fs = new System.IO.FileStream(langPath, System.IO.FileMode.Open, System.IO.FileAccess.Read))
+            using (var sr = new System.IO.StreamReader(fs, System.Text.Encoding.UTF8))
+                raw = sr.ReadToEnd();
+
+            Check("zh.json 含 BatteryTextTip 键", raw.Contains("\"BatteryTextTip\""), "");
+            Check("zh.json 含 BatteryTextTip 文案", HasQuotedValue(raw, "BatteryTextTip"), "");
+            Check("zh.json 含 BatteryRemainRange 键", raw.Contains("\"BatteryRemainRange\""), "");
+            Check("zh.json 含 BatteryRemainRange 文案", HasQuotedValue(raw, "BatteryRemainRange"), "");
+        }
+
+        // 这两项的可见性由 MonitorItems 承担，默认条目应存在（InitDefaultItems 才会填充）
+        var tmp = new Settings();
+        tmp.InitDefaultItems();
+        var keys = new System.Collections.Generic.List<string>();
+        foreach (var it in tmp.MonitorItems) keys.Add(it.Key);
+        Check("InitDefaultItems 含 BAT.Remain", keys.Contains(TextMetrics.KeyBatRemain));
+        Check("InitDefaultItems 含 BAT.Wh", keys.Contains(TextMetrics.KeyBatWh));
     }
 
     // =====================================================================

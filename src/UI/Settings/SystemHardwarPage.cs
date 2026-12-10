@@ -197,10 +197,9 @@ namespace LiteMonitor.src.UI.SettingsPage
 
             AddGroupToPage(group);
 
-            // [新增] 电池文本项显示开关：剩余可用时间 / 剩余容量（Wh）
-            // 两个开关只控制 BAT.Remain / BAT.Wh 是否出现在面板，默认关闭；
-            // 勾选后由 SettingsHelper.SyncBatteryTextVisibility 回写 MonitorItems 的可见性，
-            // 下一个刷新周期内即出现在面板上，配置随 settings.json 持久化。
+            // 电池卡片：只剩「剩余时间按可用区间算」这个开关。
+            // BAT.Remain / BAT.Wh 是否显示统一去「监控项显示」页勾选（它们本来就登记在 MonitorItems 里），
+            // 这里不再放重复的显示开关，避免同一功能两个入口、两边状态互相拉扯。
             CreateBatteryTextCard();
         }
 
@@ -208,39 +207,14 @@ namespace LiteMonitor.src.UI.SettingsPage
         {
             var group = new LiteSettingsGroup(LanguageManager.T("Menu.BatteryText"));
 
-            group.AddToggle(this, "Menu.BatteryShowRemain",
-                () => IsItemVisible(TextMetrics.KeyBatRemain),
-                v =>
-                {
-                    if (Config == null) return;
-                    Config.BatteryShowRemain = v;
-                    Config.SyncBatteryTextVisibility();
-                });
-
-            group.AddToggle(this, "Menu.BatteryShowWh",
-                () => IsItemVisible(TextMetrics.KeyBatWh),
-                v =>
-                {
-                    if (Config == null) return;
-                    Config.BatteryShowWh = v;
-                    Config.SyncBatteryTextVisibility();
-                });
-
-            // 开关状态始终从「显示项」的可见性读出，避免与显示项页不一致
-            bool IsItemVisible(string key)
-            {
-                var item = Config?.MonitorItems?.FirstOrDefault(
-                    x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
-                return item != null && (item.VisibleInPanel || item.VisibleInTaskbar);
-            }
-
             // 剩余时间按「可用区间」算：下限取系统关键电量，上限取满充容量（100%）。
             // 关闭时沿用旧算法（一直倒数到 0 Wh，即真正关机）。
             group.AddToggle(this, "Menu.BatteryRemainRange",
                 () => Config?.BatteryRemainUsableRange ?? false,
                 v => { if (Config != null) Config.BatteryRemainUsableRange = v; });
 
-            group.AddHint("Menu.BatteryTextTip");
+            // 提示文案必须过 LanguageManager.T，直接把键名传给 AddHint 会把 "Menu.BatteryTextTip" 原样显示出来
+            group.AddHint(LanguageManager.T("Menu.BatteryTextTip"));
             AddGroupToPage(group);
         }
 
