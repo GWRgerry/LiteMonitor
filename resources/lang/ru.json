@@ -248,6 +248,7 @@
     "BatteryText": "Показ батареи",
     "BatteryShowRemain": "Время работы",
     "BatteryShowWh": "Остаток (Wh)",
+    "BatteryRemainRange": "Считать до критического заряда",
     "BatteryTextTip": "⚠️Показывается только при наличии батареи.",
 
     "__Comment_Page6__": "--- 6. Плагины (PluginPage) ---",

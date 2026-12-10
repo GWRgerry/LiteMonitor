@@ -234,6 +234,12 @@ namespace LiteMonitor.src.UI.SettingsPage
                 return item != null && (item.VisibleInPanel || item.VisibleInTaskbar);
             }
 
+            // 剩余时间按「可用区间」算：下限取系统关键电量，上限取满充容量（100%）。
+            // 关闭时沿用旧算法（一直倒数到 0 Wh，即真正关机）。
+            group.AddToggle(this, "Menu.BatteryRemainRange",
+                () => Config?.BatteryRemainUsableRange ?? false,
+                v => { if (Config != null) Config.BatteryRemainUsableRange = v; });
+
             group.AddHint("Menu.BatteryTextTip");
             AddGroupToPage(group);
         }

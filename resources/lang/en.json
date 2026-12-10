@@ -250,6 +250,7 @@
     "BatteryText": "Battery Display",
     "BatteryShowRemain": "Show Time Left",
     "BatteryShowWh": "Show Remaining Wh",
+    "BatteryRemainRange": "Stop at critical battery level",
     "BatteryTextTip": "⚠️Shown only when a battery is present.",
 
     "__Comment_Page6__": "--- 6. Plugins (PluginPage) ---",

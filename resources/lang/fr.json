@@ -249,6 +249,7 @@
     "BatteryText": "Affichage Batterie",
     "BatteryShowRemain": "Temps restant",
     "BatteryShowWh": "Capacité (Wh)",
+    "BatteryRemainRange": "Calculer jusqu'au niveau critique",
     "BatteryTextTip": "⚠️Affiché uniquement si une batterie est détectée.",
 
     "__Comment_Page6__": "--- 6. Plugins (PluginPage) ---",

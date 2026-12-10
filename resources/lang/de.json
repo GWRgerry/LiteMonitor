@@ -248,6 +248,7 @@
     "BatteryText": "Batterieanzeige",
     "BatteryShowRemain": "Restzeit anzeigen",
     "BatteryShowWh": "Restkapazität (Wh)",
+    "BatteryRemainRange": "Bis kritischem Akkustand rechnen",
     "BatteryTextTip": "⚠️Wird nur mit angeschlossenem Akku angezeigt.",
 
     "__Comment_Page6__": "--- 6. Plugins (PluginPage) ---",

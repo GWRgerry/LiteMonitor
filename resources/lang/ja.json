@@ -249,6 +249,7 @@
     "BatteryText": "バッテリー表示",
     "BatteryShowRemain": "残り時間を表示",
     "BatteryShowWh": "残量 (Wh) を表示",
+    "BatteryRemainRange": "クリティカル残量までで計算",
     "BatteryTextTip": "⚠️バッテリー接続時のみ表示されます",
 
     "__Comment_Page6__": "--- 6. プラグイン (PluginPage) ---",

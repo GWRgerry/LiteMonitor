@@ -27,3 +27,5 @@ settings.json
 # 发布产物
 publish/
 *.zip
+# 本地发布的归档产物（含 exe/dll/resources），不进仓库
+发布/

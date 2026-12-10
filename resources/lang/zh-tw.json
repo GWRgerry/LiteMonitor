@@ -246,6 +246,7 @@
     "BatteryText": "電池顯示",
     "BatteryShowRemain": "顯示剩餘可用時間",
     "BatteryShowWh": "顯示剩餘容量 (Wh)",
+    "BatteryRemainRange": "依關鍵電量算（只算到低電量提醒）",
     "BatteryTextTip": "⚠️僅在偵測到電池時顯示這兩項，未接電池時無效果",
 
     "__Comment_Page6__": "--- 6. 插件管理 (PluginPage) ---",

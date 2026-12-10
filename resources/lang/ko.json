@@ -248,6 +248,7 @@
     "BatteryText": "배터리 표시",
     "BatteryShowRemain": "남은 시간 표시",
     "BatteryShowWh": "잔량 (Wh) 표시",
+    "BatteryRemainRange": "중요 배터리 잔량까지만 계산",
     "BatteryTextTip": "⚠️배터리가 연결된 경우에만 표시됩니다",
 
     "__Comment_Page6__": "--- 6. 플러그인 (PluginPage) ---",

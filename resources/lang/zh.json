@@ -250,6 +250,7 @@
     "BatteryText": "电池显示",
     "BatteryShowRemain": "显示剩余可用时间",
     "BatteryShowWh": "显示剩余容量 (Wh)",
+    "BatteryRemainRange": "按关键电量算（只算到低电量提醒）",
     "BatteryTextTip": "⚠️仅在检测到电池时显示这两项，未接电池时无效果",
     
     "__Comment_Page6__": "--- 6. 插件管理 (PluginPage) ---",

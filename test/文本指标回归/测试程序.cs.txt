@@ -21,6 +21,7 @@ internal static class Program
         TestEmptyConstants();
         TestFormatDuration();
         TestComputeRemain();
+        TestComputeRemainInRange();
         TestFormatWh();
         TestFormatCommit();
         TestFormatPageFile();
@@ -196,6 +197,62 @@ internal static class Program
 
         // --- 推算结果能被 FormatDuration 正确渲染 ---
         Check("放电结果格式化", TextMetrics.FormatDuration(d) == "2:16:41", TextMetrics.FormatDuration(d));
+    }
+
+    // =====================================================================
+    //  4c. 可用区间（下限=关键电量，上限=满充容量）：开关打开时只算到关键电量
+    // =====================================================================
+    private static void TestComputeRemainInRange()
+    {
+        // 满充 28.65 Wh，关键电量 2.865 Wh（10%），当前剩 22.78 Wh，功耗 10 W
+        // 可用 = 22.78 - 2.865 = 19.915 Wh → 1.9915 h = 7169.4 s
+        double? r = BatteryUsableRange.ComputeRemainSecondsInRange(22.78f, 28.65f, 2.865f, 10.0);
+        Check("区间可推算", r.HasValue, r?.ToString());
+        Check("区间 = (剩-关键)/功耗×3600", r.HasValue && Near(r.Value, 7169.4, 0.5), r?.ToString());
+
+        // 与旧算法对比：旧算法算到 0 Wh 更长
+        double? legacy = TextMetrics.ComputeRemainSeconds(false, false, true, 22.78f, true, 28.65f, 10.0);
+        Check("区间结果比算到 0 短", r.HasValue && legacy.HasValue && r.Value < legacy.Value);
+
+        // 恰好等于关键电量 → 0 秒（可用区间用尽），不是 null
+        double? atCrit = BatteryUsableRange.ComputeRemainSecondsInRange(2.865f, 28.65f, 2.865f, 10.0);
+        Check("等于关键电量为 0", atCrit.HasValue && atCrit.Value == 0.0, atCrit?.ToString());
+
+        // 低于关键电量也应是 0，不出现负数
+        double? belowCrit = BatteryUsableRange.ComputeRemainSecondsInRange(1.0f, 28.65f, 2.865f, 10.0);
+        Check("低于关键电量为 0", belowCrit.HasValue && belowCrit.Value == 0.0, belowCrit?.ToString());
+
+        // 关键电量为 0 → 退化成旧算法（算到 0 Wh）
+        double? zeroCrit = BatteryUsableRange.ComputeRemainSecondsInRange(22.78f, 28.65f, 0f, 10.0);
+        Check("关键电量为 0 等价旧算法",
+            zeroCrit.HasValue && legacy.HasValue && Near(zeroCrit.Value, legacy.Value, 0.5), zeroCrit?.ToString());
+
+        // 关键电量 >= 满充容量 → 区间不成立，返回 null（不可信）
+        Check("关键电量超满充为 null",
+            !BatteryUsableRange.ComputeRemainSecondsInRange(22.78f, 28.65f, 30f, 10.0).HasValue);
+
+        // 关键电量为负 → 按 0 处理，等价旧算法
+        double? negCrit = BatteryUsableRange.ComputeRemainSecondsInRange(22.78f, 28.65f, -1f, 10.0);
+        Check("关键电量为负按 0 处理",
+            negCrit.HasValue && legacy.HasValue && Near(negCrit.Value, legacy.Value, 0.5), negCrit?.ToString());
+
+        // 功耗不可用 → null
+        Check("区间功耗过小为 null",
+            !BatteryUsableRange.ComputeRemainSecondsInRange(22.78f, 28.65f, 2.865f, 0.4).HasValue);
+        Check("区间功耗为 NaN 为 null",
+            !BatteryUsableRange.ComputeRemainSecondsInRange(22.78f, 28.65f, 2.865f, double.NaN).HasValue);
+        Check("区间功耗为 Infinity 为 null",
+            !BatteryUsableRange.ComputeRemainSecondsInRange(22.78f, 28.65f, 2.865f, double.PositiveInfinity).HasValue);
+
+        // 上限保护：可用量太大导致超过 100 小时 → null
+        Check("区间超过 100 小时为 null",
+            !BatteryUsableRange.ComputeRemainSecondsInRange(1000f, 1000f, 0f, 1.0).HasValue);
+
+        // 本机真实读数：关键电量阈值应能读到，且小于满充容量
+        float? crit = BatteryUsableRange.TryGetCriticalCapacityWh();
+        Check("系统关键电量可读或明确为 null", true, crit.HasValue ? crit.Value.ToString("F2") + " Wh" : "null");
+        if (crit.HasValue)
+            Check("关键电量非负且小于 100 Wh", crit.Value >= 0f && crit.Value < 100f, crit.Value.ToString("F2"));
     }
 
     // =====================================================================

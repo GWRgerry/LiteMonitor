@@ -122,6 +122,11 @@ namespace LiteMonitor
         public bool BatteryShowRemain { get; set; } = false;
         public bool BatteryShowWh { get; set; } = false;
 
+        // ★ [新增] 剩余时间按「可用区间」计算（下限=系统关键电量，上限=满充容量 100%）
+        // 关闭时沿用旧算法（剩余容量一直倒数到 0 Wh，即真正关机）；
+        // 打开后只算到系统关键电量阈值，更贴近「电量低到该充电了」的直觉。默认关闭，老配置行为不变。
+        public bool BatteryRemainUsableRange { get; set; } = false;
+
         // 内存/显存显示模式
         public int MemoryDisplayMode { get; set; } = 1;
 

@@ -63,6 +63,12 @@ namespace LiteMonitor.src.Core
         private static string _batRemainText = EmptyDuration;
         private static string _batWhText = EmptyText;
 
+        // ===== 可用区间（剩余时间的下限）=====
+        // 开关来自 Settings.BatteryRemainUsableRange；_criticalWh 缓存系统关键电量
+        // 阈值（mWh→Wh），读不到时保持 null 并每轮重试一次。
+        private static bool _useUsableRange;
+        private static float? _criticalWh;
+
         /// <summary>是否为纯文本型指标（大小写不敏感）。</summary>
         public static bool IsTextMetric(string? key)
         {
@@ -119,6 +125,7 @@ namespace LiteMonitor.src.Core
                 _remainAt = DateTime.MinValue;
                 _batRemainText = EmptyDuration;
                 _batWhText = EmptyText;
+                _criticalWh = null;
             }
         }
 
@@ -179,6 +186,10 @@ namespace LiteMonitor.src.Core
 
         private static void PollBattery(DateTime now, double dtSeconds)
         {
+            // 开关每拍同步一次：设置页改完保存后，下一轮即生效，无需重启
+            try { _useUsableRange = Settings.Load().BatteryRemainUsableRange; }
+            catch { _useUsableRange = false; }
+
             BatteryReading reading;
             bool ok = BatteryService.TryReadNative(out reading);
 
@@ -256,11 +267,29 @@ namespace LiteMonitor.src.Core
         {
             if (!_hasBattery) return false;
 
-            double? seeded = ComputeRemainSeconds(
-                _acOnline, _charging,
-                _hasRemainingWh, _remainingWh,
-                _hasFullWh, _fullWh,
-                _avgAbsPower);
+            // 开关打开且本机能读到关键电量时，放电只算到「关键电量 → 满充」这段可用区间；
+            // 充电仍按「还需灌入到满充」估算（下限是充满，不是关键电量），所以不改。
+            // 读不到关键电量、或算不出可信值时，回落到原来的 ComputeRemainSeconds。
+            double? seeded = null;
+            if (_useUsableRange && !_acOnline && _hasRemainingWh && _hasFullWh)
+            {
+                float? crit = _criticalWh ?? BatteryUsableRange.TryGetCriticalCapacityWh();
+                if (crit.HasValue)
+                {
+                    _criticalWh = crit;
+                    seeded = BatteryUsableRange.ComputeRemainSecondsInRange(
+                        _remainingWh, _fullWh, crit.Value, _avgAbsPower);
+                }
+            }
+
+            if (!seeded.HasValue)
+            {
+                seeded = ComputeRemainSeconds(
+                    _acOnline, _charging,
+                    _hasRemainingWh, _remainingWh,
+                    _hasFullWh, _fullWh,
+                    _avgAbsPower);
+            }
 
             if (!seeded.HasValue)
             {
