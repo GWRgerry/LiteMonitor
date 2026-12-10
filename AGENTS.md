@@ -13,7 +13,9 @@ dotnet restore LiteMonitor.sln
 dotnet build LiteMonitor.sln -c Release
 ```
 
-- 当前基线：**0 个错误、215 个警告**。警告数明显增加时先查原因，不要顺手压警告。
+- 当前基线：**0 个错误、214 个警告**（历史基线 215，去掉一处硬编码分支后减 1）。
+  警告数明显增加时先查原因，不要顺手压警告。注意：不带 `--no-incremental` 的增量构建会显示「0 个警告」，
+  那是跳过编译的假象，核对基线时必须加 `--no-incremental`。
 - 干净克隆必须能直接构建。csproj 里 `使用说明(必读).txt` 用 `Condition="Exists(...)"` 保护，该文件不在仓库属正常。
 - sln 只有 Debug/Release | Any CPU 配置，不要新增平台配置，除非确有需要。
 
