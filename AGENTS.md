@@ -59,6 +59,8 @@ Get-ChildItem test -Recurse -Filter *.csproj | ForEach-Object {
 
 ## 分支与提交
 
+- **少 push**：频繁推送会触发 GitHub 风控。本地累积提交，一个批次（一轮任务）结束时只推一次；
+  中间过程用 `git commit` 留痕即可，不要把每个小改动都推上去。推送前先本地构建 + 回归通过。
 - `master` 是开发主线，保持可构建、CI 绿色。
 - 功能用 `feat/<简短英文>`，修复用 `fix/<简短英文>`，合并回 master 后再推送。
 - 提交信息用中文、conventional 前缀（`feat:`、`fix:`、`chore:`、`docs:`），一行主题 + 必要说明。
