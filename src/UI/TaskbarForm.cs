@@ -63,7 +63,6 @@ namespace LiteMonitor
         private const int WM_RBUTTONDOWN = 0x0204;
         private const int WM_RBUTTONUP = 0x0205;
         private const int WM_LBUTTONDBLCLK = 0x0203;
-        private bool _isWin11;
 
         public TaskbarForm(Settings cfg, UIController ui, MainForm mainForm)
         {
@@ -71,8 +70,6 @@ namespace LiteMonitor
             _ui = ui;
             _mainForm = mainForm;
             TargetDevice = _cfg.TaskbarMonitorDevice;
-
-            _isWin11 = !TaskbarWinHelper.UseLegacySqueezeLayout;
 
             // 初始化组件
             _winHelper = new TaskbarWinHelper(this);

@@ -156,6 +156,51 @@ namespace LiteMonitor.src.WebServer
             writer.WriteString("uptime", (DateTime.Now - Process.GetCurrentProcess().StartTime).ToString(@"hh\:mm\:ss"));
             writer.WriteEndObject();
 
+            // "cpuCores"：每核心 CPU 占用条带数据（K = 核心数）。
+            // 只在设置开启时输出；前端据此渲染迷你条带，关闭时连字段都不出现（旧前端也能正常工作）。
+            // 配色与桌面端同源：同一个 CpuCoreGradient，前端按百分比在色带上取色。
+            bool showCores = _cfg.WebShowCpuCores;
+            float[]? coreLoads = showCores ? hw.GetCpuCoreLoads() : null;
+            if (showCores && coreLoads != null && coreLoads.Length > 0)
+            {
+                writer.WriteStartObject("cpuCores");
+                writer.WriteStartArray("loads");
+                foreach (var v in coreLoads) writer.WriteNumberValue(Math.Round(Math.Min(100f, Math.Max(0f, v)), 2));
+                writer.WriteEndArray();
+
+                // 渐变开关与色点：与 CpuCoreBarPainter 用的是同一份设置，前端不再自写配色
+                writer.WriteBoolean("grad", _cfg.CpuCoreGradientEnabled);
+                writer.WriteStartArray("stops");
+                var stops = CpuCoreGradient.Normalize(_cfg.CpuCoreGradientStops);
+                foreach (var s in stops)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteNumber("p", Math.Round(s.Position, 2));
+                    writer.WriteString("c", s.Hex);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+            else if (showCores)
+            {
+                // 硬件还没采到数据：给空数组，前端保持占位不闪字
+                writer.WriteStartObject("cpuCores");
+                writer.WriteStartArray("loads");
+                writer.WriteEndArray();
+                writer.WriteBoolean("grad", _cfg.CpuCoreGradientEnabled);
+                writer.WriteStartArray("stops");
+                foreach (var s in CpuCoreGradient.Normalize(_cfg.CpuCoreGradientStops))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteNumber("p", Math.Round(s.Position, 2));
+                    writer.WriteString("c", s.Hex);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+
             // "items" array
             writer.WriteStartArray("items");
 

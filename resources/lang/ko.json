@@ -159,6 +159,8 @@
     "TaskbarShow": "표시 켜기",
     "TaskbarSingleLine": "한 줄 표시",
     "TaskbarCpuCores": "코어별 사용률",
+    "PanelCpuCores": "메인 패널에 코어별 CPU 막대 표시",
+    "WebCpuCores": "웹 페이지에 코어별 CPU 막대 표시",
     "TaskbarHoverShowAll": "마우스 오버 상세",
     "TaskbarStyle": "스타일",
     "TaskbarMonitor": "모니터",

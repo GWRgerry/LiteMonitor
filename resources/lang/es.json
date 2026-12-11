@@ -159,6 +159,8 @@
     "TaskbarShow": "Mostrar",
     "TaskbarSingleLine": "Una línea",
     "TaskbarCpuCores": "Carga por núcleo",
+    "PanelCpuCores": "Barras de CPU por núcleo (panel)",
+    "WebCpuCores": "Barras de CPU por núcleo (web)",
     "TaskbarHoverShowAll": "Detalles al pasar",
     "TaskbarStyle": "Estilo",
     "TaskbarMonitor": "Pantalla",

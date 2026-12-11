@@ -96,9 +96,12 @@ namespace LiteMonitor
         public bool TaskbarClickThrough { get; set; } = false;     // 鼠标穿透
         public bool TaskbarSingleLine { get; set; } = false;// 单行显示
 
-        // ★★★ [新增] 任务栏显示每核心 CPU 占用条带 ★★★
-        // 开启后在 CPU 占用列之后插入一组竖条，条高对应该核心当前负载
+        // ★★★ [新增] 三端各自的「每核心 CPU 占用条带」开关 ★★★
+        // 条带是合成项（Key = CPU.Cores），不写回 MonitorItems，所以三端各用一个布尔开关控制：
+        // 任务栏横向面板、桌面竖版主面板、网页端。默认全部开启，老配置缺键时按 true 处理。
         public bool TaskbarShowCpuCores { get; set; } = true;
+        public bool PanelShowCpuCores { get; set; } = true;
+        public bool WebShowCpuCores { get; set; } = true;
 
         // ★★★ [新增] 每核心条带的竖直渐变 ★★★
         // 整个绘制区高度＝100%，柱子只截取自身负载那一段（底部对齐），所以低负载偏冷色、满负载才见顶端色。

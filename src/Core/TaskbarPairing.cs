@@ -85,5 +85,25 @@ namespace LiteMonitor
             }
             return half;
         }
+
+        /// <summary>
+        /// 把「只按已勾选项算出的」标记数组按同样的映射摊回原始长度，
+        /// 未勾选项一律 false —— 设置页对它们不画任何分隔线。
+        /// 用于设置页：分组横线必须与任务栏实际列序（只看已勾选项）保持一致。
+        /// </summary>
+        public static bool[] ExpandFlags(bool[]? packed, IReadOnlyList<bool>? visible, int total)
+        {
+            var result = new bool[Math.Max(0, total)];
+            if (packed == null || packed.Length == 0 || total <= 0) return result;
+
+            int p = 0;
+            for (int i = 0; i < total; i++)
+            {
+                if (visible != null && i < visible.Count && !visible[i]) continue;
+                if (p >= packed.Length) break;
+                result[i] = packed[p++];
+            }
+            return result;
+        }
     }
 }

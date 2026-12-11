@@ -59,6 +59,8 @@ namespace LiteMonitor.src.UI.Helpers
         public const uint LWA_COLORKEY = 0x00000001;
         public const uint SWP_NOZORDER = 0x0004;
         public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint SWP_SHOWWINDOW = 0x0040;
+        public static readonly IntPtr HWND_TOPMOST = (IntPtr)(-1);
         public const int WS_EX_TRANSPARENT = 0x00000020;
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 
@@ -133,37 +135,48 @@ namespace LiteMonitor.src.UI.Helpers
         private Rectangle _cachedResult = Rectangle.Empty;
         private bool _isCacheValid = false;
 
-        // [Optimization] 静态缓存 shell 结构探测结果（探测真实结构，不用版本号拍板）
-        private static readonly bool _useLegacySqueeze = DetectLegacySqueezeLayout();
+        // [Optimization] 静态缓存任务栏布局类型（EP 设置优先，窗口结构兜底）
+        private static readonly TaskbarLayoutKind _layoutKind = DetectLayoutKind();
 
         // 是否使用 Win10 式「挤占任务列表」布局。供 BizHelper 判断是否需要自己算右侧偏移。
-        public static bool UseLegacySqueezeLayout => _useLegacySqueeze;
+        public static bool UseLegacySqueezeLayout => _layoutKind == TaskbarLayoutKind.LegacySqueeze;
+
+        // 是否为原生 Win11（XAML 合成）任务栏：这种任务栏不能挂子窗口，只能做置顶浮层。
+        public static bool IsNativeWin11 => _layoutKind == TaskbarLayoutKind.NativeWin11;
 
         public bool UsesInternalLayout => _strategy.HasInternalLayout;
         
         public TaskbarWinHelper(Form form)
         {
             _form = form;
-            // 策略工厂模式：按真实 shell 结构选择（版本号只在探测失败时兜底）。
-            // 不能只看 build：ExplorerPatcher 等工具会把 Win11 任务栏改成 Win10 样式，
-            // 此时 build 仍 ≥ 22000，但必须用挤占式布局，否则面板会被推到任务栏右侧并漂移。
-            if (_useLegacySqueeze)
+            // 策略工厂模式：按真实任务栏类型选择。
+            // LegacySqueeze（Win10 式 / EP 改造过的 Win11）→ 挂到 ReBar 下挤占任务列表；
+            // NativeWin11（原生 XAML 任务栏）→ 不能挂子窗口（会被合成层遮住），走置顶浮层。
+            if (_layoutKind == TaskbarLayoutKind.LegacySqueeze)
             {
                 _strategy = new TaskbarStrategyWin10(form);
             }
             else
             {
-                _strategy = new TaskbarStrategyWin11(form);
+                _strategy = new TaskbarStrategyNativeWin11(form);
             }
         }
 
         /// <summary>
-        /// 探测当前任务栏是否为 Win10 式结构（Shell_TrayWnd → ReBarWindow32 → MSTaskSwWClass/MSTaskListWClass）。
-        /// 探测不到时按系统 build 号兜底。
+        /// 探测当前任务栏属于哪种布局。
+        ///
+        /// 判定顺序（重要，改动过两次）：
+        /// 1. 先看 ExplorerPatcher 是否装了、OldTaskbar 是多少——EP 改造过的 Win11 里窗口树
+        ///    与原生 Win11 完全一样（都有 ReBarWindow32 + MSTaskSwWClass，实测），
+        ///    靠窗口结构根本分不开，必须读 EP 的配置。
+        ///    OldTaskbar=1 是 Win10 式（挤占可用），0/2 都是 Win11 合成层（不能挂子窗口）。
+        /// 2. EP 没装才退回窗口结构：有 ReBar + 任务列表 → 老式结构（Win10）。
+        /// 3. 结构也没有才按 build 号兜底。
         /// </summary>
-        private static bool DetectLegacySqueezeLayout()
+        private static TaskbarLayoutKind DetectLayoutKind()
         {
             int build = Environment.OSVersion.Version.Build;
+            bool hasReBarWithTaskList = false;
             try
             {
                 IntPtr hTray = FindWindow("Shell_TrayWnd", null);
@@ -181,16 +194,31 @@ namespace LiteMonitor.src.UI.Helpers
                         if (hList == IntPtr.Zero)
                             hList = FindChildByClass(hReBar, "MSTaskListWClass");
 
-                        return TaskbarShellDetector.UseLegacySqueezeLayout(hList != IntPtr.Zero, build);
+                        hasReBarWithTaskList = hList != IntPtr.Zero;
                     }
                 }
             }
             catch
             {
-                // 探测异常时退回版本号判断，绝不因为探测失败而崩溃
+                // 探测异常时按「没有老式结构」继续，绝不因为探测失败而崩溃
             }
 
-            return TaskbarShellDetector.UseLegacySqueezeLayout(false, build);
+            // ExplorerPatcher 配置优先：它对任务栏结构的改造无法从窗口树上看出来
+            bool epInstalled;
+            int? epOldTaskbar;
+            try
+            {
+                var ep = TaskbarShellDetector.ReadExplorerPatcherSetting();
+                epInstalled = ep.installed;
+                epOldTaskbar = ep.oldTaskbar;
+            }
+            catch
+            {
+                epInstalled = false;
+                epOldTaskbar = null;
+            }
+
+            return TaskbarShellDetector.ResolveLayoutKind(hasReBarWithTaskList, build, epInstalled, epOldTaskbar);
         }
 
         // =================================================================
@@ -331,7 +359,7 @@ namespace LiteMonitor.src.UI.Helpers
                     // 场景 B: 悬浮模式
                     else
                     {
-                        if (!_useLegacySqueeze)
+                        if (_layoutKind == TaskbarLayoutKind.NativeWin11)
                         {
                             // [Fix] 增加对垂直任务栏的判断，防止误判
                             // StartAllBack 等软件可能启用垂直任务栏，此时不应应用底部水平任务栏的高度修正
@@ -379,7 +407,7 @@ namespace LiteMonitor.src.UI.Helpers
         {
             // Win10 式任务栏（含 ExplorerPatcher/StartAllBack 改造过的 Win11）本质是左对齐，
             // 没有「居中」这个概念，读 TaskbarAl 会拿到误导性的值。
-            if (_useLegacySqueeze) return false;
+            if (_layoutKind == TaskbarLayoutKind.LegacySqueeze) return false;
             if (Environment.OSVersion.Version.Major < 10 || Environment.OSVersion.Version.Build < 22000) 
                 return false;
             try
@@ -403,7 +431,8 @@ namespace LiteMonitor.src.UI.Helpers
         public static int GetWidgetsWidth()
         {
             int dpi = GetTaskbarDpi();
-            if (!_useLegacySqueeze)
+            // 小组件只存在于 Win11 合成式任务栏；老式挤占布局（Win10 / EP 旧任务栏）没有
+            if (_layoutKind == TaskbarLayoutKind.NativeWin11)
             {
                 string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 string pkg = Path.Combine(local, "Packages");

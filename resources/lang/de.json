@@ -159,6 +159,8 @@
     "TaskbarShow": "Anzeigen",
     "TaskbarSingleLine": "Einzeilig",
     "TaskbarCpuCores": "Last pro Kern",
+    "PanelCpuCores": "CPU-Kernbalken im Hauptfenster",
+    "WebCpuCores": "CPU-Kernbalken auf der Webseite",
     "TaskbarHoverShowAll": "Hover-Details",
     "TaskbarStyle": "Stil",
     "TaskbarMonitor": "Bildschirm",

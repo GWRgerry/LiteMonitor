@@ -160,6 +160,8 @@
     "TaskbarShow": "タスクバー表示",
     "TaskbarSingleLine": "一行表示",
     "TaskbarCpuCores": "コアごとの負荷",
+    "PanelCpuCores": "メインパネルにコア別CPUバーを表示",
+    "WebCpuCores": "Webページにコア別CPUバーを表示",
     "TaskbarHoverShowAll": "ホバーで詳細表示",
     "TaskbarStyle": "スタイル",
     "TaskbarMonitor": "モニター",

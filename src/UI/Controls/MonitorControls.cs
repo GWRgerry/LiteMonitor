@@ -58,10 +58,18 @@ namespace LiteMonitor.src.UI.Controls
         // [新增] 任务栏列表的分组横线状态，由设置页在创建行时传入
         private bool _isGroupLast = true;      // 本项是否是所在列的最后一项
         private bool _isHalfEmptyColumn = false; // 本列下排是否被刻意留空
+        private bool _pairingActive = true;      // 本项是否参与分组；未勾选任务栏的项不画任何线
 
         public event EventHandler MoveUp;
         public event EventHandler MoveDown;
         public event EventHandler? BreakChanged;
+
+        // [新增] 勾选/取消「任务栏」时立即通知设置页重算分组线：
+        // 未勾选的项不参与两两配对、也不画线，线条必须跟着勾选实时变化。
+        public event EventHandler? TaskbarVisibilityChanged;
+
+        /// <summary>当前「任务栏」勾选框的实时状态（未保存时也不同步到 Config）。</summary>
+        public bool IsTaskbarChecked => _chkTaskbar.Checked;
 
         // ★★★ 修改构造函数：增加 isTaskbarMode 参数 ★★★
         public MonitorItemRow(MonitorItemConfig item, bool isTaskbarMode)
@@ -146,6 +154,7 @@ namespace LiteMonitor.src.UI.Controls
             
             _chkTaskbar = new LiteCheck(item.VisibleInTaskbar, LanguageManager.T("Menu.Taskbar")) 
             { Location = new Point(MonitorLayout.X_COL3, UIUtils.S(10)), Visible = false };
+            _chkTaskbar.Click += (s, e) => TaskbarVisibilityChanged?.Invoke(this, EventArgs.Empty);
 
             // 7. Sort Buttons
             _btnUp = new LiteSortBtn("▲") { Location = new Point(MonitorLayout.X_COL4, UIUtils.S(10)) };
@@ -226,12 +235,15 @@ namespace LiteMonitor.src.UI.Controls
         /// <summary>
         /// 设置页在创建行时告知它在本列中的位置，用于画双行分组线。
         /// isGroupLast：本项是所在列（上下两行一组）的最后一项；
-        /// isHalfEmpty：本列下排被「换列」刻意留空，只有上排一项。
+        /// isHalfEmpty：本列下排被「换列」刻意留空，只有上排一项；
+        /// participates：本项是否参与分组。未勾选「任务栏」的项传 false，
+        /// 它既不参与两两配对，也不画任何分隔线（与任务栏实际列序一致）。
         /// </summary>
-        public void SetPairing(bool isGroupLast, bool isHalfEmpty)
+        public void SetPairing(bool isGroupLast, bool isHalfEmpty, bool participates = true)
         {
             _isGroupLast = isGroupLast;
             _isHalfEmptyColumn = isHalfEmpty;
+            _pairingActive = participates;
             this.Invalidate();
         }
 
@@ -245,6 +257,9 @@ namespace LiteMonitor.src.UI.Controls
                     e.Graphics.DrawLine(p, MonitorLayout.X_COL1, Height - 1, Width - UIUtils.S(20), Height - 1);
                 return;
             }
+
+            // 未勾选「任务栏」的项不参与分组，不画任何线
+            if (!_pairingActive) return;
 
             int left = MonitorLayout.X_COL1;
             int right = Width - UIUtils.S(20);

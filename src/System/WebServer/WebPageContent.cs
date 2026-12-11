@@ -156,6 +156,9 @@ namespace LiteMonitor.src.WebServer
         .d-unit { font-size: 1rem; color: var(--text-sub); font-weight: normal; margin-left: 2px; }
         
         .d-bar-bg { height: 6px; background: #27272a; border-radius: 3px; overflow: hidden; width: 100%; }
+ /* 每核心 CPU 占用条带：与桌面端一致，只画负载彩条，不画轨道底色也不填背景 */
+ .d-cores { display: flex; align-items: flex-end; gap: 1px; height: 36px; width: 100%; }
+ .d-cores > i { flex: 1 1 0; min-width: 1px; height: 0; border-radius: 1px; transition: height var(--t-bar, 0.4s); }
         .d-bar-fill { height: 100%; width: 0%; border-radius: 3px; transition: width var(--t-bar, 0.4s); background: var(--item-color, var(--c-0)); }
 
         /* --- Layout Big (Net/Disk) --- */
@@ -718,7 +721,7 @@ namespace LiteMonitor.src.WebServer
                         document.getElementById('sys-ip').innerText = `${d.sys.ip}:${d.sys.port}`;
                         document.getElementById('sys-uptime').innerText = d.sys.uptime;
                     }
-                    if (d.items) render(d.items);
+                    if (d.items) render(d.items, d.cpuCores);
                 } catch(e) { console.error(e); }
             };
 
@@ -751,7 +754,78 @@ namespace LiteMonitor.src.WebServer
             ws.onerror = () => ws && ws.close();
         }
 
-        function render(items) {
+        // 每核心 CPU 占用条带的配色：与桌面端同源（同一份 CpuCoreGradient 色点）。
+        // 关闭渐变时退回三档状态色（--c-0 正常 / --c-1 警告 / --c-2 严重），阈值与桌面端一致。
+        function hexToRgb(h) {
+            const s = (h || '#000000').replace('#', '');
+            return [parseInt(s.substring(0, 2), 16) || 0, parseInt(s.substring(2, 4), 16) || 0, parseInt(s.substring(4, 6), 16) || 0];
+        }
+
+        function coreBarColor(pct, cfg) {
+            if (!cfg.grad && !(cfg.stops && cfg.stops.length)) {
+                return pct >= 90 ? 'var(--c-2)' : (pct >= 80 ? 'var(--c-1)' : 'var(--c-0)');
+            }
+            if (!cfg.grad) {
+                return pct >= 90 ? 'var(--c-2)' : (pct >= 80 ? 'var(--c-1)' : 'var(--c-0)');
+            }
+            const stops = cfg.stops || [];
+            if (!stops.length) return 'var(--c-0)';
+            if (stops.length === 1) return stops[0].c;
+            if (pct <= stops[0].p) return stops[0].c;
+            for (let i = 1; i < stops.length; i++) {
+                if (pct <= stops[i].p) {
+                    const a = stops[i - 1], b = stops[i];
+                    const span = b.p - a.p;
+                    const t = span <= 0 ? 0 : (pct - a.p) / span;
+                    const ca = hexToRgb(a.c), cb = hexToRgb(b.c);
+                    const r = Math.round(ca[0] + (cb[0] - ca[0]) * t);
+                    const g = Math.round(ca[1] + (cb[1] - ca[1]) * t);
+                    const bl = Math.round(ca[2] + (cb[2] - ca[2]) * t);
+                    return 'rgb(' + r + ',' + g + ',' + bl + ')';
+                }
+            }
+            return stops[stops.length - 1].c;
+        }
+
+        // 把每核心条带渲染到 CPU 卡片明细列表的首行；关闭开关时把已有条带移除。
+        function renderCores(core) {
+            const list = document.getElementById('list-CPU');
+            if (!list) return;
+
+            const loads = (core && core.loads) ? core.loads : null;
+            const canShow = !!(core && loads && loads.length);
+
+            let strip = document.getElementById('d-cores');
+            if (!canShow) {
+                if (strip) strip.remove();
+                return;
+            }
+
+            if (!strip) {
+                strip = document.createElement('div');
+                strip.id = 'd-cores';
+                strip.className = 'd-cores';
+                list.insertBefore(strip, list.firstChild);
+            }
+
+            // 核心数变化时重建子元素
+            if (strip.childElementCount !== loads.length) {
+                strip.innerHTML = '';
+                for (let i = 0; i < loads.length; i++) {
+                    const b = document.createElement('i');
+                    strip.appendChild(b);
+                }
+            }
+
+            for (let i = 0; i < loads.length; i++) {
+                const el = strip.children[i];
+                const pct = Math.min(Math.max(loads[i], 0), 100);
+                el.style.height = pct + '%';
+                el.style.background = coreBarColor(pct, core);
+            }
+        }
+
+        function render(items, coreData) {
             lastItems = items;
             items = uiFilter(items);
             const groups = {}; 
@@ -948,6 +1022,9 @@ namespace LiteMonitor.src.WebServer
                     });
                 }
             });
+
+            // 每核心条带：数据随快照下发（cpuCores），开关在服务端控制是否输出
+            renderCores(coreData);
         }
 
         connect();

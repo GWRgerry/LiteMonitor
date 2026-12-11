@@ -40,17 +40,19 @@ dotnet build LiteMonitor.sln -c Release
   `任务栏分列回归` 覆盖 `TaskbarPairing` 的两两分组与「换列」语义；
   `任务栏留空列回归` 直接调用 `HorizontalLayout.Build`，验证「换列留空」列不会被压成 0 宽、
   下排为 `Rectangle.Empty`、上排保持顶部对齐，且面板模式不受该标记影响；
-  `任务栏策略回归` 覆盖 `TaskbarShellDetector.UseLegacySqueezeLayout` 的结构优先判定
-  与 `TaskbarPanelWidth.Decide` 的宽度护栏三档（Accept/KeepOld/WaitStable）。
+  `任务栏策略回归` 覆盖 `TaskbarShellDetector.ResolveLayoutKind` 的 ExplorerPatcher 优先判定
+  （EP 的 `OldTaskbar`=1 才是 Win10 式，0/2 都走原生浮层）与结构/版本兜底，
+  `TaskbarPanelWidth.Decide` 的宽度护栏三档（Accept/KeepOld/WaitStable），以及 `TaskbarAlignMigration` 的一次性迁移。
+  该工程因要读注册表，目标框架是 `net8.0-windows`（`net8.0` 会报 CA1416）。
 
 ```powershell
 dotnet run --project test/电池回归/电池回归.csproj -c Release
 dotnet run --project test/每核占用回归/每核占用回归.csproj -c Release   # 150 项断言
 dotnet run --project test/刷新率回归/刷新率回归.csproj -c Release       # 43 项断言
 dotnet run --project test/校准行布局回归/校准行布局回归.csproj -c Release  # 146 项断言
-dotnet run --project test/任务栏分列回归/任务栏分列回归.csproj -c Release      # 30 项断言
+dotnet run --project test/任务栏分列回归/任务栏分列回归.csproj -c Release      # 37 项断言
 dotnet run --project test/任务栏留空列回归/任务栏留空列回归.csproj -c Release  # 22 项断言
-dotnet run --project test/任务栏策略回归/任务栏策略回归.csproj -c Release      # 29 项断言
+dotnet run --project test/任务栏策略回归/任务栏策略回归.csproj -c Release      # 44 项断言
 ```
 
 - **改 `src/Core` 或 WebServer 的公共代码时注意 `test/反馈核验`**：该工程 `EnableDefaultCompileItems=false`，
@@ -95,10 +97,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 电池指标（`BAT.*`）优先走 `BatteryService` 里的原生读取器 `BatteryReader`（句柄失效自动重枚举），LHM 传感器只作兜底；改这块时保持 `BatteryDevice` 的两种 `BATTERY_INFORMATION` 布局兼容与插电/放电符号约定。
 - 网页端自定义配置存在 `settings.json` 的 `WebUi` 节（`src/Core/WebUiConfig.cs`），整页模板占位符为 `FAVICON`、`AUTH_REQUIRED`、`WEBUI_JSON`；改内置页 `WebPageContent.IndexHtml` 时不要引入新的双花括号占位符以外的模板语法。
 - 任务栏布局的 DPI 必须与任务栏自身同源：`HorizontalLayout.ResolveDpiScale()` 在任务栏模式优先 `TaskbarWinHelper.GetTaskbarDpi()`（`GetDpiForWindow(Shell_TrayWnd)`），不要直接用 `Graphics.FromHwnd(IntPtr.Zero)` 的桌面 DC —— 远程桌面/虚拟显示器下两者会不一致，导致整窗宽度按比例（如 ×0.8）收缩。
-- 任务栏策略必须按**真实 shell 结构**探测，不能用系统版本号判断：`TaskbarWinHelper.DetectLegacySqueezeLayout()` 走
-  `Shell_TrayWnd → ReBarWindow32 → MSTaskSwWClass/MSTaskListWClass`，命中即选 `TaskbarStrategyWin10`（挤占式），
-  否则才看 `osBuild < 22000`（判定逻辑在 `src/Core/TaskbarShellDetector.cs`）。原因：ExplorerPatcher 之类工具能把 Win11
-  的任务栏改回 Win10 结构，版本号会误判成 Win11 策略，表现为面板被塞到托盘左边并随会话漂移。
+- 任务栏策略只有一处判定：`src/Core/TaskbarShellDetector.ResolveLayoutKind()`（由 `TaskbarWinHelper.DetectLayoutKind()` 调用），
+  结果是 `TaskbarLayoutKind.LegacySqueeze`（Win10 式挤占，面板 `SetParent` 到 ReBarWindow32 下）或 `TaskbarLayoutKind.NativeWin11`（原生浮层）。
+  **判定顺序不能改回「只看窗口结构」**：装了 ExplorerPatcher 时以注册表 `HKCU\Software\ExplorerPatcher` 的 `OldTaskbar` 为准——
+  只有 `1` 是 Win10 式，`0`（原生）和 `2`（EP 的 Win11 式）都走浮层；没装 EP 时才退回「`Shell_TrayWnd → ReBarWindow32 →
+  MSTaskSwWClass/MSTaskListWClass` 链存在即 Win10 式，否则 `osBuild < 22000`」。
+  原因（2026-12-11 实测）：原生 Win11 任务栏里**同样存在** ReBar→MSTaskSwWClass 这条链，只看结构会把原生 Win11 误判成挤占式，
+  面板被挂到 ReBar 下挤压任务列表，而原生 Win11 任务栏是 XAML 合成的（`Windows.UI.Composition.DesktopWindowContentBridge`
+  覆盖整条任务栏），面板作为兄弟子窗口被完全遮住 —— 表现为「任务栏小窗彻底不显示」，主面板不受影响。
+- 原生 Win11 结构下走 `src/UI/Helpers/TaskbarStrategyNativeWin11.cs`：`Attach` 先 `SetParent(form, 0)` 退回顶层窗口再
+  `ApplyTopLevelWindowStyle`（清 `WS_CHILD`、补 `WS_VISIBLE|WS_CLIPSIBLINGS`），`SetPosition` 恒用 `HWND_TOPMOST`（任务栏本身置顶，
+  非置顶浮层会被压住）+`SWP_NOACTIVATE|SWP_SHOWWINDOW`，`GetExpectedParent` 返回 `IntPtr.Zero`（永远不挂在任务栏下）。
+  浮层位置由 `TaskbarBizHelper.UpdatePlacement` 自己按屏幕算：`alignLeft = _cfg.TaskbarAlignLeft && (sysCentered || _isNativeWin11)`，
+  原生结构下不要求系统居中也允许左对齐。**不要试图在原生 Win11 上用 `SetParent` 挂到任务栏**，必然被 XAML 合成层遮住。
 - **子窗口探测不要用 `FindWindowEx`**：ExplorerPatcher 改造过的任务栏里 `FindWindowEx(rebar, 0, "MSTaskSwWClass", null)`
   返回 0（跨进程类名匹配不上），必须用 `TaskbarWinHelper.FindChildByClass()`（`GetWindow(GW_CHILD)` + `GetClassName` + `GW_HWNDNEXT` 深度走查）。
 - 任务栏宽度变更要走稳定化 + **护栏**：`TaskbarForm` 的布局签名需连续 2 tick 稳定才重建；宽度应用统一走
@@ -116,7 +127,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
   不要在两端各写一套判断。留空列必须靠 `Column.TopAlignTop` 让布局层与绘制层把它当「只画上排」，
   不要试图塞一个 `Top = null` 的空列——`col.ColumnWidth = Math.Max(widthTop, widthBottom)` 会把它压成 0 宽。
   这个标记是逐项布尔字段，不走 `SettingsHelper` 标准键白名单，不需要新增 `MonitorItemConfig` 键。
-- 任务栏「每核心 CPU 占用」条带（`src/UI/CpuCoreBarGeometry.cs` + `TaskbarRenderer.DrawCpuCores`）：条带是**合成列**（`Key = CPU.Cores`），不写回 `MonitorItems`，因此不要试图用 `MonitorItemConfig` 或标准键白名单去配置它；开关是 `Settings.TaskbarShowCpuCores`（默认 true）。几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。
+  **未勾选「任务栏」的项一律不参与配对**：设置页列表先取已勾选项算列号，再用 `TaskbarPairing.ExpandFlags`
+  把结果摊回整表，未勾选行的 `SetPairing(..., participates: false)` 会置 `_pairingActive = false`、不画任何横线。
+  勾选状态变化由 `MonitorItemRow.TaskbarVisibilityChanged` 触发 `MonitorPage.RefreshTaskbarPairing()` 重算，
+  不要在绘制层再判断一次可见性。
+- 任务栏「每核心 CPU 占用」条带（`src/UI/CpuCoreBarGeometry.cs` + `TaskbarRenderer.DrawCpuCores`）：条带是**合成列**（`Key = CPU.Cores`），不写回 `MonitorItems`，因此不要试图用 `MonitorItemConfig` 或标准键白名单去配置它。
+  开关有三个独立字段，**三端各管各的**：`Settings.TaskbarShowCpuCores`（任务栏）、`Settings.PanelShowCpuCores`（主面板）、`Settings.WebShowCpuCores`（网页端），默认都是 true。
+  绘制只有一处实现：`src/UI/CpuCoreBarPainter`（`ReloadGradient` 缓存 1px 色带位图 + `Draw`），任务栏与主面板都转调它，不要在任一端再写一套画笔；
+  主面板的条带项由 `UIController.InsertPanelCpuCoresItem()` 在 `CPU.Load` 之后插一条 `MetricRenderStyle.CoreBars` 的 `MetricItem`（`UILayout` 里独占一行）。
+  网页端由 `LiteWebServer.WriteSnapshotJson` 输出 `cpuCores{loads,grad,stops}` 字段（仅在开关开启时输出），页面侧 `renderCores` 负责画。
+  几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。
   条带列的位置由 `CpuCoreBarGeometry.ResolveInsertIndex` 决定：**插在 CPU 占用列之前**（面板最左侧、紧贴 CPU），不是其后；找不到 `CPU.Load` 列时退回索引 0。改位置时改这个纯函数，不要在 `UIController` 里再写一套索引判断。
 - 设置页数字输入框的回填统一走 `src/Core/UIUtils.cs` 的 `UIUtils.FormatNumber`（最多 2 位小数、去掉末尾 0、
   固定用 `.` 作小数点，InvariantCulture）。**不要写 `((int)get()).ToString()`**——上限是 float，强转会吃掉小数

@@ -57,6 +57,11 @@ namespace LiteMonitor.src.UI.SettingsPage
             group.AddToggle(this, "Menu.AutoHide", () => Config.AutoHide, v => Config.AutoHide = v);
             group.AddToggle(this, "Menu.ClickThrough", () => Config.ClickThrough, v => Config.ClickThrough = v);
 
+            // [新增] 每核心 CPU 占用条带开关（竖版主面板）
+            group.AddToggle(this, "Menu.PanelCpuCores",
+                () => Config.PanelShowCpuCores,
+                v => { if (Config != null) Config.PanelShowCpuCores = v; });
+
             // 3. Double Click Action
             string[] actions = { 
                 LanguageManager.T("Menu.ActionSwitchLayout"),
@@ -164,6 +169,11 @@ namespace LiteMonitor.src.UI.SettingsPage
                 v => Config.WebServerPort = v,
                 60
             );
+
+            // [新增] 每核心 CPU 占用条带开关（网页端）
+            group.AddToggle(this, "Menu.WebCpuCores",
+                () => Config.WebShowCpuCores,
+                v => { if (Config != null) Config.WebShowCpuCores = v; });
 
             
 

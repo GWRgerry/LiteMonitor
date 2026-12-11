@@ -48,6 +48,8 @@ namespace LiteMonitor
                         DrawTwoColumnItem(g, it, t);
                     else if (it.Style == MetricRenderStyle.TextOnly) // [新增]
                         DrawTextItem(g, it, t, isLast);
+                    else if (it.Style == MetricRenderStyle.CoreBars) // [新增] 每核心条带（独占一行）
+                        DrawCoreBars(g, it, t);
                     else
                         DrawStandardItem(g, it, t);
                 }
@@ -161,6 +163,26 @@ namespace LiteMonitor
             TextRenderer.DrawText(g, valText, t.FontValue, it.ValueRect,
                 valColor,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.NoPadding);
+        }
+
+        /// <summary>
+        /// 绘制主面板的「每核心 CPU 占用」条带行：独占一行、底部对齐，
+        /// 几何与渐变都走 <see cref="CpuCoreBarPainter"/>（任务栏共用同一实现）。
+        /// 只画负载彩条，不画轨道底色也不填背景，与任务栏观感一致。
+        /// </summary>
+        private static void DrawCoreBars(Graphics g, MetricItem it, Theme t)
+        {
+            var loads = it.CoreLoads;
+            if (loads == null || loads.Length == 0) return;
+            if (it.Bounds == Rectangle.Empty) return;
+
+            float dpi = g.DpiX / 96f;
+            if (dpi <= 0f) dpi = 1f;
+
+            // 主面板用主题状态色（安全/警告/严重三档），与同一屏里的数值颜色体系一致
+            CpuCoreBarPainter.Draw(g, loads, it.Bounds, dpi,
+                pct => MetricUtils.GetState("CPU.Load", pct),
+                state => UIUtils.GetStateColor(state, t, false));
         }
 
         // [新增] 绘制纯文本项方法

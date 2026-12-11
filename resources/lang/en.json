@@ -161,6 +161,8 @@
     "TaskbarShow": "Show Taskbar",
     "TaskbarSingleLine": "Single Line",
     "TaskbarCpuCores": "Per-Core Load",
+    "PanelCpuCores": "Show per-core CPU bars (main panel)",
+    "WebCpuCores": "Show per-core CPU bars (web page)",
     "TaskbarHoverShowAll": "Hover Details",
     "TaskbarStyle": "Style",
     "TaskbarMonitor": "Monitor",

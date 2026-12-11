@@ -10,7 +10,9 @@ namespace LiteMonitor
     {
         StandardBar, 
         TwoColumn,   
-        TextOnly     
+        TextOnly,
+        // [新增] 每核心 CPU 占用条带：合成行，独占一行，由 UIRenderer.DrawCoreBars 绘制。
+        CoreBars
     }
 
     public class MetricItem

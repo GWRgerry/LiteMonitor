@@ -155,6 +155,45 @@ foreach (bool stored in new[] { true, false })
 }
 Check("迁移后用户选择永不被覆盖", respectsUser);
 
+// 1.5 ExplorerPatcher 场景：以 EP 的 OldTaskbar 为准，结构探测退居其次
+//    背景：原生 Win11 下 Shell_TrayWnd 里同样有 ReBarWindow32 → MSTaskSwWClass，
+//    只看结构会把原生 Win11 误判成 Win10 式，面板被 SetParent 到 ReBar 后遭 XAML 合成层遮挡（用户报的「完全不显示」）。
+CheckEq("EP 装且 OldTaskbar=1（Win10 式）+ 有 ReBar → Win10 策略",
+    TaskbarLayoutKind.LegacySqueeze,
+    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, TaskbarShellDetector.EP_OLD_TASKBAR_WIN10));
+CheckEq("EP 装且 OldTaskbar=0（原生）+ 有 ReBar → 必须走原生浮层（核心回归）",
+    TaskbarLayoutKind.NativeWin11,
+    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, TaskbarShellDetector.EP_OLD_TASKBAR_NATIVE));
+CheckEq("EP 装且 OldTaskbar=2（EP Win11 式）→ 原生浮层",
+    TaskbarLayoutKind.NativeWin11,
+    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, TaskbarShellDetector.EP_OLD_TASKBAR_EP_WIN11));
+CheckEq("EP 装但没写 OldTaskbar + 有 ReBar → 退回结构判定（Win10 策略）",
+    TaskbarLayoutKind.LegacySqueeze,
+    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, null));
+CheckEq("EP 装但没写 OldTaskbar + 无 ReBar + Win11 build → 原生浮层",
+    TaskbarLayoutKind.NativeWin11,
+    TaskbarShellDetector.ResolveLayoutKind(false, 22631, true, null));
+CheckEq("未装 EP + 有 ReBar → Win10 策略（结构优先）",
+    TaskbarLayoutKind.LegacySqueeze,
+    TaskbarShellDetector.ResolveLayoutKind(true, 26300, false, null));
+CheckEq("未装 EP + 无 ReBar + Win10 build → Win10 策略（版本兜底）",
+    TaskbarLayoutKind.LegacySqueeze,
+    TaskbarShellDetector.ResolveLayoutKind(false, 19045, false, null));
+
+// 1.6 读注册表不能抛异常（CI 机器上没装 EP，只能断言健壮性）
+bool readOk = true;
+try
+{
+    var (epInstalled, epOldTaskbar) = TaskbarShellDetector.ReadExplorerPatcherSetting();
+    // 取值只允许三档，其余视为无效配置
+    if (epInstalled && epOldTaskbar.HasValue &&
+        epOldTaskbar.Value != TaskbarShellDetector.EP_OLD_TASKBAR_WIN10 &&
+        epOldTaskbar.Value != TaskbarShellDetector.EP_OLD_TASKBAR_NATIVE &&
+        epOldTaskbar.Value != TaskbarShellDetector.EP_OLD_TASKBAR_EP_WIN11) readOk = false;
+}
+catch { readOk = false; }
+Check("ReadExplorerPatcherSetting 不抛异常且取值合法", readOk);
+
 Console.WriteLine();
 Console.WriteLine("PASS=" + pass + " FAIL=" + fail);
 Console.WriteLine(fail == 0 ? "ALL-OK" : "SOME-FAILED");

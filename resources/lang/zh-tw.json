@@ -156,6 +156,8 @@
     "TaskbarShow": "工作列顯示",
     "TaskbarSingleLine": "單行顯示",
     "TaskbarCpuCores": "每核心佔用",
+    "PanelCpuCores": "主面板顯示每核心佔用",
+    "WebCpuCores": "網頁端顯示每核心佔用",
     "TaskbarHoverShowAll": "滑鼠懸停顯示詳情",
     "TaskbarStyle": "工作列樣式",
     "TaskbarMonitor": "顯示器螢幕",

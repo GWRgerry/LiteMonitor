@@ -161,6 +161,8 @@
     "TaskbarShow": "任务栏显示",
     "TaskbarSingleLine": "单行显示",
     "TaskbarCpuCores": "每核心占用",
+    "PanelCpuCores": "主面板显示每核心占用",
+    "WebCpuCores": "网页端显示每核心占用",
     "TaskbarHoverShowAll": "鼠标悬停显示详情",
     "TaskbarStyle": "任务栏样式",
     "TaskbarMonitor": "显示器屏幕",

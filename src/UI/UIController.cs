@@ -24,6 +24,9 @@ namespace LiteMonitor
         // [新增] 每核心 CPU 负载缓存（合成列共享同一份数组）
         private float[]? _cpuCoreLoads = null;
 
+        // 主面板「每核心 CPU 占用」合成项（竖版独占一行）；未启用时为 null
+        private MetricItem? _panelCoresItem = null;
+
         private List<GroupLayoutInfo> _groups = new();
         private List<Column> _hxColsHorizontal = new();
         private List<Column> _hxColsTaskbar = new();
@@ -195,6 +198,9 @@ namespace LiteMonitor
                 foreach (var g in _groups)
                     foreach (var it in g.Items)
                     {
+                        // [新增] 主面板每核心条带：数据由下面的 GetCpuCoreLoads 统一回填，这里跳过硬件取值
+                        if (it.Key == CpuCoreBarGeometry.MetricKey) continue;
+
                         // [新增] 文字型指标（内存提交/虚拟、电池剩余时间/容量）：只取文本，不做动画平滑
                         if (TextMetrics.IsTextMetric(it.Key))
                         {
@@ -261,6 +267,9 @@ namespace LiteMonitor
                     if (col.Top != null && col.Top.Key == CpuCoreBarGeometry.MetricKey)
                         col.Top.CoreLoads = _cpuCoreLoads;
                 }
+
+                // [新增] 主面板条带（如果启用了）同样回填，竖版布局每帧按 MetricItem.CoreLoads 绘制
+                if (_panelCoresItem != null) _panelCoresItem.CoreLoads = _cpuCoreLoads;
 
                 HardwareHistoryLogger.RecordSnapshot(_cfg, key => _mon.Get(key));
  
@@ -376,6 +385,46 @@ namespace LiteMonitor
                 gr.Label = gName;
                 _groups.Add(gr);
             }
+
+            // [新增] 主面板每核心条带：作为合成项插进 CPU 组（插在 CPU 占用项之后），不写回 MonitorItems。
+            // 必须在分组构建完成后再做，避免它被 GroupBy/SortIndex 当成普通监控项参与排序。
+            InsertPanelCpuCoresItem();
+        }
+
+        /// <summary>
+        /// 在竖版主面板的 CPU 组里插入「每核心占用」合成项：独占一行，位置紧随 CPU 占用项。
+        /// 由 Settings.PanelShowCpuCores 控制；关闭时 _panelCoresItem 置空，布局与绘制都不受影响。
+        /// 该合成项只存在于内存，不写回 settings.json。
+        /// </summary>
+        private void InsertPanelCpuCoresItem()
+        {
+            _panelCoresItem = null;
+            if (!_cfg.PanelShowCpuCores) return;
+            if (_groups == null || _groups.Count == 0) return;
+
+            GroupLayoutInfo? cpuGroup = null;
+            foreach (var g in _groups)
+            {
+                if (string.Equals(g.GroupName, "CPU", StringComparison.OrdinalIgnoreCase))
+                {
+                    cpuGroup = g;
+                    break;
+                }
+            }
+            if (cpuGroup == null || cpuGroup.Items.Count == 0) return;
+
+            var item = new MetricItem
+            {
+                Key = CpuCoreBarGeometry.MetricKey,
+                Label = " ",        // 合成行不显示标签
+                ShortLabel = " ",
+                CoreLoads = _cpuCoreLoads
+            };
+
+            int anchor = cpuGroup.Items.FindIndex(x => x.Key == CpuCoreBarGeometry.AnchorKey);
+            if (anchor < 0) anchor = 0;
+            cpuGroup.Items.Insert(anchor + 1, item);
+            _panelCoresItem = item;
         }
 
         private void BuildHorizontalColumns()

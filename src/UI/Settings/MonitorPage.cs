@@ -260,12 +260,13 @@ namespace LiteMonitor.src.UI.SettingsPage
                     if (control is GroupBlock block)
                     {
                         block.Header.MoveUp -= GroupHeader_MoveUp; block.Header.MoveDown -= GroupHeader_MoveDown;
-                        foreach (var row in block.RowsPanel.Controls.OfType<MonitorItemRow>()) { row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown; row.BreakChanged -= Row_BreakChanged; }
+                        foreach (var row in block.RowsPanel.Controls.OfType<MonitorItemRow>()) { row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown; row.BreakChanged -= Row_BreakChanged; row.TaskbarVisibilityChanged -= Row_TaskbarVisibilityChanged; }
                     }
                     else if (control is MonitorItemRow row)
                     {
                         row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown;
                         row.BreakChanged -= Row_BreakChanged;
+                        row.TaskbarVisibilityChanged -= Row_TaskbarVisibilityChanged;
                     }
                     _container.Controls.RemoveAt(i);
                     control.Dispose();
@@ -288,20 +289,14 @@ namespace LiteMonitor.src.UI.SettingsPage
                     if (_chkOnlyVisible.Checked)
                         items = items.Where(x => x.VisibleInTaskbar).ToList();
 
-                    // [新增] 任务栏双行分列：按「换列」标记切分上下两行一组，
-                    // 列表里在每组末尾画一条分隔线，让用户直接看出当前是怎么排的。
-                    var keys = items.Select(x => x.Key).ToList();
-                    var breaks = items.Select(x => x.TaskbarBreakAfter).ToList();
-                    var colIndexOf = TaskbarPairing.BuildColumnIndex(keys, breaks);
-                    var lastFlags = TaskbarPairing.BuildColumnLastFlags(colIndexOf);
-                    var halfTop = TaskbarPairing.BuildHalfTopFlags(colIndexOf, breaks);
-
+                    // [新增] 任务栏双行分列：分组线在行建好之后统一由 RefreshTaskbarPairing 计算。
+                    // 规则只算「已勾选任务栏显示」的项，未勾选项不参与配对、也不画线。
                     for (int i = items.Count - 1; i >= 0; i--)
                     {
                         var row = new MonitorItemRow(items[i], true);
                         row.MoveUp += Row_MoveUp; row.MoveDown += Row_MoveDown;
-                        row.SetPairing(lastFlags[i], halfTop[i]);
                         row.BreakChanged += Row_BreakChanged;
+                        row.TaskbarVisibilityChanged += Row_TaskbarVisibilityChanged;
                         controlsToAdd.Add(row);
                     }
                 }
@@ -318,6 +313,9 @@ namespace LiteMonitor.src.UI.SettingsPage
                 }
                 
                 _container.Controls.AddRange(controlsToAdd.ToArray());
+
+                // 行都进了容器，按实时勾选状态算一次分组线（任务栏页才有行，其它页自动跳过）
+                RefreshTaskbarPairing();
 
             // 底部提示文案
             var bottomLabel = new Label 
@@ -431,21 +429,38 @@ namespace LiteMonitor.src.UI.SettingsPage
         private void Row_MoveUp(object sender, EventArgs e) { if (sender is Control r) MoveControl(r, -1); }
 
         // [新增] 用户切换某行的「换列」后，重算整个任务栏列表的分组线
-        private void Row_BreakChanged(object? sender, EventArgs e)
-        {
-            if (sender is not MonitorItemRow changed) return;
+        private void Row_BreakChanged(object? sender, EventArgs e) => RefreshTaskbarPairing();
 
+        // [新增] 勾选/取消「任务栏」也要立刻重算：未勾选项不参与分组、不画线
+        private void Row_TaskbarVisibilityChanged(object? sender, EventArgs e) => RefreshTaskbarPairing();
+
+        /// <summary>
+        /// 按「已勾选任务栏显示」的项重算分组线。未勾选的行既不参与两两配对，
+        /// 也不画任何分割线——与 UIController.BuildColumnsCore 的筛选口径保持一致。
+        /// 列表在控件集合里是倒序（Dock=Top），这里统一 Reverse 回视觉顺序。
+        /// </summary>
+        private void RefreshTaskbarPairing()
+        {
             var rows = _container.Controls.Cast<Control>().Reverse().OfType<MonitorItemRow>().ToList();
             if (rows.Count == 0) return;
 
             var keys = rows.Select(r => r.Config.Key).ToList();
             var breaks = rows.Select(r => r.Config.TaskbarBreakAfter).ToList();
-            var colIndexOf = TaskbarPairing.BuildColumnIndex(keys, breaks);
-            var lastFlags = TaskbarPairing.BuildColumnLastFlags(colIndexOf);
-            var halfTop = TaskbarPairing.BuildHalfTopFlags(colIndexOf, breaks);
+            // 以控件上的实时勾选状态为准：用户可能刚刚改了勾选还没保存
+            var visible = rows.Select(r => r.IsTaskbarChecked).ToList();
+
+            var packedCol = TaskbarPairing.BuildColumnIndex(
+                keys.Where((_, i) => visible[i]).ToList(),
+                breaks.Where((_, i) => visible[i]).ToList());
+            var packedLast = TaskbarPairing.BuildColumnLastFlags(packedCol);
+            var packedHalf = TaskbarPairing.BuildHalfTopFlags(packedCol,
+                breaks.Where((_, i) => visible[i]).ToList());
+
+            var lastFlags = TaskbarPairing.ExpandFlags(packedLast, visible, rows.Count);
+            var halfTop = TaskbarPairing.ExpandFlags(packedHalf, visible, rows.Count);
 
             for (int i = 0; i < rows.Count; i++)
-                rows[i].SetPairing(lastFlags[i], halfTop[i]);
+                rows[i].SetPairing(lastFlags[i], halfTop[i], visible[i]);
         }
         private void Row_MoveDown(object sender, EventArgs e) { if (sender is Control r) MoveControl(r, 1); }
         

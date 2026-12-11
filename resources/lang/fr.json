@@ -160,6 +160,8 @@
     "TaskbarShow": "Afficher",
     "TaskbarSingleLine": "Une ligne",
     "TaskbarCpuCores": "Charge par cœur",
+    "PanelCpuCores": "Barres CPU par cœur (panneau)",
+    "WebCpuCores": "Barres CPU par cœur (page web)",
     "TaskbarHoverShowAll": "Détails au survol",
     "TaskbarStyle": "Style",
     "TaskbarMonitor": "Écran",

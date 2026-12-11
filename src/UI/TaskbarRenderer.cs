@@ -29,15 +29,7 @@ namespace LiteMonitor
         private static bool _useCustom = false;
         private static Color _cLabel, _cSafe, _cWarn, _cCrit;
 
-        // ★★★ [新增] 每核心条带的竖直渐变缓存 ★★★
-        // 条带内部是纯竖直渐变（水平方向完全一致），所以按绘制区高度生成 1px 宽的色带位图，
-        // 每根柱子只从底部截取自己那一段贴上去，避免逐柱创建渐变刷。
-        private static bool _gradEnabled = true;
-        private static GradientStop[] _gradStops = CpuCoreGradient.Parse(CpuCoreGradient.DefaultStops);
-        private static Bitmap? _gradBitmap = null;
-        private static int _gradBitmapHeight = 0;
-        private static string _gradKey = "";      // 当前色点签名（ReloadStyle 时更新）
-        private static string _gradBuiltKey = ""; // 上次生成位图时的完整键
+        // 每核心条带的渐变缓存已收口到 CpuCoreBarPainter（主面板也用它），这里不再自持一份。
 
         // ★★★ [新增] 极简的核心：手动刷新缓存 ★★★
         // 在 UIController 初始化或配置变更时调用它
@@ -76,9 +68,7 @@ namespace LiteMonitor
         public static void ReloadGradient(Settings cfg)
         {
             if (cfg == null) return;
-            _gradEnabled = cfg.CpuCoreGradientEnabled;
-            _gradStops = CpuCoreGradient.Normalize(cfg.CpuCoreGradientStops);
-            _gradKey = BuildGradientSignature(_gradStops); // 颜色点变化即作废位图缓存
+            CpuCoreBarPainter.ReloadGradient(cfg.CpuCoreGradientEnabled, cfg.CpuCoreGradientStops);
         }
 
         public static void Render(Graphics g, List<Column> cols, bool light) // <--- 新的
@@ -136,125 +126,14 @@ namespace LiteMonitor
         /// </summary>
         private static void DrawCpuCores(Graphics g, MetricItem item, Rectangle rc, bool light)
         {
-            var loads = item.CoreLoads;
-            if (loads == null || loads.Length == 0) return;
-
             float dpi = g.DpiX / 96f;
             if (dpi <= 0f) dpi = 1f;
 
-            // 区域换算（底部让 1px、左右内边距）统一由几何类负责，这里不能再收一次宽度
-            var area = CpuCoreBarGeometry.GetDrawArea(rc, dpi);
-            if (area.Width <= 0 || area.Height <= 0) return;
-
-            var bars = CpuCoreBarGeometry.BuildForColumn(loads, rc, dpi, pct => MetricUtils.GetState("CPU.Load", pct));
-            if (bars.Length == 0) return;
-
-            // 渐变模式：整个绘制区高度＝100%，每根柱子只截取底部那一段，低负载自然偏冷色
-            Bitmap? rainbow = _gradEnabled ? EnsureGradientBitmap(area.Height) : null;
-
-            // 不画轨道底色：只保留实际负载的彩条，空载核心留空
-            foreach (var bar in bars)
-            {
-                if (bar.H <= 0) continue;
-
-                if (rainbow != null)
-                {
-                    // 色带顶部＝100%、底部＝0%；柱子底部对齐绘制区底部，
-                    // 所以源区域从色带底部往上取 bar.H，短柱自然只露出冷色的低百分比段。
-                    int srcH = bar.H > rainbow.Height ? rainbow.Height : bar.H;
-                    g.DrawImage(rainbow,
-                        new Rectangle(bar.X, bar.Y, bar.W, bar.H),
-                        new Rectangle(0, rainbow.Height - srcH, 1, srcH),
-                        GraphicsUnit.Pixel);
-                    continue;
-                }
-
-                Color c = _useCustom ? GetCustomStateColor(bar.State) : GetStateColor(bar.State, light);
-                using (var brush = new SolidBrush(c))
-                {
-                    g.FillRectangle(brush, bar.X, bar.Y, bar.W, bar.H);
-                }
-            }
-        }
-
-        /// <summary>
-        /// 生成并缓存 1px 宽的竖直渐变色带位图（高度＝绘制区高度）。
-        /// 色点顺序、数量、颜色任一变化或高度变化都重建；条带是纯竖直渐变，1px 宽足够。
-        /// </summary>
-        private static Bitmap? EnsureGradientBitmap(int height)
-        {
-            if (height <= 0) return null;
-
-            string key = height.ToString() + "|" + _gradKey;
-            if (_gradBitmap != null && _gradBitmapHeight == height && _gradBuiltKey == key)
-                return _gradBitmap;
-
-            try
-            {
-                var bmp = new Bitmap(1, height);
-                using (var gg = Graphics.FromImage(bmp))
-                {
-                    var positions = CpuCoreGradient.BuildBlendPositions(_gradStops, true);
-                    var colors = CpuCoreGradient.BuildBlendColors(_gradStops, true);
-
-                    if (positions.Length <= 1)
-                    {
-                        // 单色点：整条纯色
-                        using (var b = new SolidBrush(Color.FromArgb(colors[0] >> 16, (colors[0] >> 8) & 0xFF, colors[0] & 0xFF)))
-                            gg.FillRectangle(b, 0, 0, 1, height);
-                    }
-                    else
-                    {
-                        var blend = new System.Drawing.Drawing2D.ColorBlend(positions.Length) { Positions = positions, Colors = ToColorArray(colors) };
-                        using (var lb = new System.Drawing.Drawing2D.LinearGradientBrush(
-                            new Point(0, 0), new Point(0, height), Color.Black, Color.White))
-                        {
-                            lb.InterpolationColors = blend;
-                            gg.FillRectangle(lb, 0, 0, 1, height);
-                        }
-                    }
-                }
-
-                _gradBitmap?.Dispose();
-                _gradBitmap = bmp;
-                _gradBitmapHeight = height;
-                _gradBuiltKey = key;
-                return _gradBitmap;
-            }
-            catch
-            {
-                _gradBitmap?.Dispose();
-                _gradBitmap = null;
-                _gradBitmapHeight = 0;
-                _gradBuiltKey = "";
-                return null;
-            }
-        }
-
-        /// <summary>色点签名：位置与颜色拼成字符串，用于判断缓存是否失效。</summary>
-        private static string BuildGradientSignature(GradientStop[] stops)
-        {
-            if (stops == null || stops.Length == 0) return "0";
-            var sb = new System.Text.StringBuilder(stops.Length * 10);
-            foreach (var s in stops)
-            {
-                sb.Append(s.Position.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
-                sb.Append(':');
-                sb.Append(s.Hex);
-                sb.Append(';');
-            }
-            return sb.ToString();
-        }
-
-        private static Color[] ToColorArray(int[] rgb)
-        {
-            var arr = new Color[rgb.Length];
-            for (int i = 0; i < rgb.Length; i++)
-            {
-                int v = rgb[i];
-                arr[i] = Color.FromArgb((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
-            }
-            return arr;
+            // 几何、区域换算、渐变位图与配色分发全部在 CpuCoreBarPainter 里，
+            // 任务栏只负责把「当前明暗 + 是否自定义色」翻译成颜色回调。
+            CpuCoreBarPainter.Draw(g, item.CoreLoads, rc, dpi,
+                pct => MetricUtils.GetState("CPU.Load", pct),
+                state => _useCustom ? GetCustomStateColor(state) : GetStateColor(state, light));
         }
 
         private static void DrawItem(Graphics g, MetricItem item, Rectangle rc, bool light)

@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿using LiteMonitor.src.Core;
+﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿using LiteMonitor.src.Core;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -140,6 +140,24 @@ namespace LiteMonitor
 
                 foreach (var it in g.Items)
                 {
+                    // 策略 0: 每核心 CPU 占用条带（合成项，Key = CPU.Cores）-> 独占一行，固定行高
+                    // 高度取一个标准行高，让条带与相邻的 CPU 行视觉重量一致；
+                    // 具体每根条的位置由 CpuCoreBarGeometry.Build 在渲染层按 Bounds 计算。
+                    if (it.Key == CpuCoreBarGeometry.MetricKey)
+                    {
+                        FlushBuffer();
+
+                        it.Style = MetricRenderStyle.CoreBars;
+                        it.Bounds = new Rectangle(x, itemY, w, rowH);
+                        it.LabelRect = Rectangle.Empty;
+                        it.ValueRect = Rectangle.Empty;
+                        it.BarRect = Rectangle.Empty;
+
+                        itemY += rowH + _t.Layout.ItemGap;
+                        lastRowHasNoGap = false;
+                        continue;
+                    }
+
                     // 策略 A: 纯文本 (Dashboard 组，以及不画进度条的指标项) -> 独占一行
                     // 是否画条统一由 BarVisibility 判定：文本型指标只有「已用/总量」真有比例时（MEM.Committed / MEM.Virtual）
                     // 才保留标准行画条；BAT.Remain / BAT.Wh 与流量类（NET/DISK/DATA）无上限语义，按纯文本排。

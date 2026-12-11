@@ -190,6 +190,58 @@ internal static class Program
         Check("列号单调不减", monotonic);
     }
 
+    private static void TestExpandFlagsForUnchecked()
+    {
+        // 设置页场景：任务栏列表里有未勾选项，它们不参与两两分组、也不画线。
+        // 视觉顺序 9 项，其中索引 3（CPU电压）与 4（CPU风扇）未勾选。
+        var keys = new List<string> { "A", "B", "C", "D", "E", "F", "G", "H", "I" };
+        var breaks = new List<bool> { false, false, false, false, false, false, false, false, false };
+        var visible = new List<bool> { true, true, true, false, false, true, true, true, true };
+
+        var visKeys = new List<string>();
+        var visBreaks = new List<bool>();
+        for (int i = 0; i < keys.Count; i++)
+        {
+            if (!visible[i]) continue;
+            visKeys.Add(keys[i]);
+            visBreaks.Add(breaks[i]);
+        }
+
+        var packedCol = TaskbarPairing.BuildColumnIndex(visKeys, visBreaks);
+        CheckSeq("未勾选后仍两两一组", packedCol, new[] { 0, 0, 1, 1, 2, 2, 3 });
+
+        var packedLast = TaskbarPairing.BuildColumnLastFlags(packedCol);
+        var lastFlags = TaskbarPairing.ExpandFlags(packedLast, visible, keys.Count);
+        // 已勾选 7 项列序 [0,0,1,1,2,2,3]，列末在 B、F、I 上；D、E 未勾选保留 false。
+        CheckFlags("未勾选项不画线", lastFlags,
+            new[] { false, true, false, false, false, true, false, true, true });
+
+        var halfTop = TaskbarPairing.ExpandFlags(
+            TaskbarPairing.BuildHalfTopFlags(packedCol, visBreaks), visible, keys.Count);
+        CheckFlags("未勾选项不是留空列", halfTop,
+            new[] { false, false, false, false, false, false, false, false, false });
+
+        // 全部勾选时 ExpandFlags 必须是恒等映射
+        var allVisible = new List<bool> { true, true, true, true, true, true, true, true, true };
+        var cols9 = TaskbarPairing.BuildColumnIndex(keys, breaks);
+        var last9 = TaskbarPairing.BuildColumnLastFlags(cols9);
+        CheckFlags("全部勾选时恒等", TaskbarPairing.ExpandFlags(last9, allVisible, keys.Count), last9);
+
+        // 未勾选项夹在中间时，已勾选项的配对不被打断
+        var visible2 = new List<bool> { true, false, true, true, true, true, true, true, true };
+        var keys2 = new List<string>();
+        var breaks2 = new List<bool>();
+        for (int i = 0; i < keys.Count; i++) { if (!visible2[i]) continue; keys2.Add(keys[i]); breaks2.Add(breaks[i]); }
+        CheckSeq("未勾选项被跳过不影响配对",
+            TaskbarPairing.BuildColumnIndex(keys2, breaks2), new[] { 0, 0, 1, 1, 2, 2, 3, 3 });
+
+        // visible 为 null 或长度不足时按「全部参与」处理，且不越界
+        var lastNull = TaskbarPairing.ExpandFlags(last9, null, 9);
+        CheckFlags("visible 为 null 时按全部参与", lastNull, last9);
+        var lastShort = TaskbarPairing.ExpandFlags(new[] { true }, null, 3);
+        CheckFlags("打包数组较短时剩余为 false", lastShort, new[] { true, false, false });
+    }
+
     private static int Main()
     {
         TestDefaults();
@@ -200,6 +252,7 @@ internal static class Program
         TestBreakFlagsShorter();
         TestLongSequence();
         TestColumnNumbersContiguous();
+        TestExpandFlagsForUnchecked();
 
         Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
         if (_fail == 0) Console.WriteLine("ALL-OK");

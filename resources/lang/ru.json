@@ -159,6 +159,8 @@
     "TaskbarShow": "Показывать",
     "TaskbarSingleLine": "Одна строка",
     "TaskbarCpuCores": "Нагрузка на ядро",
+    "PanelCpuCores": "Загрузка ядер CPU (панель)",
+    "WebCpuCores": "Загрузка ядер CPU (веб)",
     "TaskbarHoverShowAll": "Детали при наведении",
     "TaskbarStyle": "Стиль",
     "TaskbarMonitor": "Экран",

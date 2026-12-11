@@ -23,7 +23,7 @@ namespace LiteMonitor.src.UI.Helpers
         private IntPtr _hTray = IntPtr.Zero;
         // 用 shell 结构而不是版本号：ExplorerPatcher 把 Win11 任务栏改成 Win10 式时，
         // build 仍是 22000+，但右侧预留宽度（timeWidth）不该按 Win11 算。
-        private bool _isWin11;
+        private bool _isNativeWin11;
         
         // 样式相关
         private bool _lastIsLightTheme = false;
@@ -40,7 +40,7 @@ namespace LiteMonitor.src.UI.Helpers
             _form = form;
             _cfg = cfg;
             _winHelper = winHelper;
-            _isWin11 = !TaskbarWinHelper.UseLegacySqueezeLayout;
+            _isNativeWin11 = TaskbarWinHelper.IsNativeWin11;
         }
 
         // =================================================================
@@ -165,8 +165,11 @@ namespace LiteMonitor.src.UI.Helpers
             int sysRightAvoid = sysCentered ? 0 : rawWidgetWidth;
             int rightModeTotalOffset = sysRightAvoid + manualOffset;
 
-            int timeWidth = _isWin11 ? 90 : 0; 
-            bool alignLeft = _cfg.TaskbarAlignLeft && sysCentered; 
+            // 原生 Win11 任务栏右侧时钟区更宽，兜底定位时要让开
+            int timeWidth = _isNativeWin11 ? 90 : 0; 
+            // 左右位置跟设置走。老式任务栏保留原来的「系统居中才左排」约束；
+            // 原生 Win11 是浮层，位置自己算，不必要求系统居中（用户可能选左对齐但系统仍居中）。
+            bool alignLeft = _cfg.TaskbarAlignLeft && (sysCentered || _isNativeWin11);
 
             topScreen = _taskbarRect.Top;
 
