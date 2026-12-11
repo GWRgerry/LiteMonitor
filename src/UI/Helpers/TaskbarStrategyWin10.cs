@@ -88,15 +88,18 @@ namespace LiteMonitor.src.UI.Helpers
         private void InitializeHandles(IntPtr hTaskbar)
         {
             // Win10 结构：Shell_TrayWnd -> ReBarWindow32 -> MSTaskSwWClass
-            _hReBar = FindWindowEx(hTaskbar, IntPtr.Zero, "ReBarWindow32", null);
+            // 必须用 GetWindow 逐层查找：ExplorerPatcher 改造过的任务栏里，FindWindowEx
+            // 跨进程匹配这几个类名会返回 0（实测），会让策略永远停留在 IsReady=false
+            // 并退化成 SetWindowPos(0,0)，面板就跑到屏幕左上角去了。
+            _hReBar = FindChildByClass(hTaskbar, "ReBarWindow32");
             if (_hReBar == IntPtr.Zero)
-                _hReBar = FindWindowEx(hTaskbar, IntPtr.Zero, "WorkerW", null); 
+                _hReBar = FindChildByClass(hTaskbar, "WorkerW");
 
             if (_hReBar != IntPtr.Zero)
             {
-                _hMin = FindWindowEx(_hReBar, IntPtr.Zero, "MSTaskSwWClass", null);
+                _hMin = FindChildByClass(_hReBar, "MSTaskSwWClass");
                 if (_hMin == IntPtr.Zero)
-                    _hMin = FindWindowEx(_hReBar, IntPtr.Zero, "MSTaskListWClass", null); 
+                    _hMin = FindChildByClass(_hReBar, "MSTaskListWClass");
             }
         }
 

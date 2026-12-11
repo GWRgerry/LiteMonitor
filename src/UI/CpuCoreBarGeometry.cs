@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 
 namespace LiteMonitor
@@ -35,6 +36,26 @@ namespace LiteMonitor
         public const int BarWidthPx = 3;
         public const int BarGapPx = 1;
         public const int PadPx = 2;
+
+        // 条带列的锚点：条带插在 CPU 占用列之前（即面板最左），而不是其后
+        public const string AnchorKey = "CPU.Load";
+
+        /// <summary>
+        /// 解析条带列应插入的索引：插在锚点列（CPU 占用）之前，让条带紧贴 CPU、位于面板最左侧。
+        /// 找不到锚点列时退回 0（面板最左）。只依赖列键，不依赖 Column/MetricItem，便于回归测试。
+        /// </summary>
+        public static int ResolveInsertIndex(IReadOnlyList<string?>? columnTopKeys,
+            IReadOnlyList<string?>? columnBottomKeys, string anchorKey = AnchorKey)
+        {
+            if (columnTopKeys == null || columnBottomKeys == null) return 0;
+
+            int count = Math.Min(columnTopKeys.Count, columnBottomKeys.Count);
+            for (int i = 0; i < count; i++)
+            {
+                if (columnTopKeys[i] == anchorKey || columnBottomKeys[i] == anchorKey) return i;
+            }
+            return 0;
+        }
 
         /// <summary>
         /// 计算整条条带需要的宽度（供布局测量列宽使用）。

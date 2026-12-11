@@ -1,0 +1,161 @@
+using System;
+using LiteMonitor;
+
+// 任务栏策略与面板宽度护栏的回归。
+// 两类断言：
+// 1. TaskbarShellDetector —— 策略必须按真实 shell 结构选，不能被版本号绑死
+//    （ExplorerPatcher 把 Win11 改成 Win10 式任务栏时，build 仍 ≥ 22000）。
+// 2. TaskbarPanelWidth —— 宽度护栏既不能永久锁死，也不能把测量失败的 2px 写进去。
+
+int pass = 0, fail = 0;
+
+void Check(string name, bool ok)
+{
+    if (ok) { pass++; }
+    else { fail++; Console.WriteLine("FAIL: " + name); }
+}
+
+void CheckEq<T>(string name, T expected, T actual)
+{
+    bool ok = EqualityComparer<T>.Default.Equals(expected, actual);
+    if (!ok) Console.WriteLine("  期望=" + expected + " 实际=" + actual);
+    Check(name, ok);
+}
+
+// ============ 1. shell 结构判定 ============
+Console.WriteLine("== TaskbarShellDetector ==");
+
+// 1.1 探测到 Win10 式任务列表 → 一律用挤占式布局，与版本号无关
+CheckEq("Win11 build + Win10 结构 → Win10 策略",
+    true, TaskbarShellDetector.UseLegacySqueezeLayout(true, 26300));
+CheckEq("Win10 build + Win10 结构 → Win10 策略",
+    true, TaskbarShellDetector.UseLegacySqueezeLayout(true, 19045));
+
+// 1.2 探测不到结构时按版本号兜底
+CheckEq("Win11 build + 无 ReBar → Win11 策略",
+    false, TaskbarShellDetector.UseLegacySqueezeLayout(false, 22631));
+CheckEq("Win10 build + 无 ReBar → Win10 策略（兜底）",
+    true, TaskbarShellDetector.UseLegacySqueezeLayout(false, 19045));
+
+// 1.3 边界：22000 正好是 Win11 起点
+CheckEq("build 22000 且无结构 → Win11 策略",
+    false, TaskbarShellDetector.UseLegacySqueezeLayout(false, 22000));
+CheckEq("build 21999 且无结构 → Win10 策略",
+    true, TaskbarShellDetector.UseLegacySqueezeLayout(false, 21999));
+
+// 1.4 本机实际场景：Win11 + ExplorerPatcher 改出 Win10 结构
+CheckEq("本机场景（26300 + ReBar 结构）→ 必须 Win10 策略",
+    true, TaskbarShellDetector.UseLegacySqueezeLayout(true, 26300));
+
+// ============ 2. 面板宽度护栏 ============
+Console.WriteLine("== TaskbarPanelWidth ==");
+
+// 2.1 合理性阈值
+CheckEq("宽度 2 不可信", false, TaskbarPanelWidth.IsSane(2));
+CheckEq("宽度 15 不可信", false, TaskbarPanelWidth.IsSane(15));
+CheckEq("宽度 16 可信", true, TaskbarPanelWidth.IsSane(16));
+CheckEq("宽度 446 可信", true, TaskbarPanelWidth.IsSane(446));
+
+// 2.2 核心回归：2px 死锁必须能自愈
+CheckEq("旧宽=2 新宽=446 → 直接接受（自愈）",
+    TaskbarPanelWidth.Decision.Accept,
+    TaskbarPanelWidth.Decide(2, 446, 5, 5, false, 1));
+
+// 2.3 测量失败时不写坏值
+CheckEq("旧宽=446 新宽=2 → 保留旧宽度",
+    TaskbarPanelWidth.Decision.KeepOld,
+    TaskbarPanelWidth.Decide(446, 2, 5, 5, false, 1));
+CheckEq("旧宽=446 新宽=0 → 保留旧宽度",
+    TaskbarPanelWidth.Decision.KeepOld,
+    TaskbarPanelWidth.Decide(446, 0, 5, 5, false, 1));
+CheckEq("旧宽=446 新宽=1 → 保留旧宽度",
+    TaskbarPanelWidth.Decision.KeepOld,
+    TaskbarPanelWidth.Decide(446, 1, 5, 5, false, 1));
+
+// 2.4 首次布局直接接受
+CheckEq("首次布局（未初始化）→ 接受",
+    TaskbarPanelWidth.Decision.Accept,
+    TaskbarPanelWidth.Decide(300, 446, 5, 0, true, 0));
+
+// 2.5 列数变化直接接受
+CheckEq("列数 5→6 且宽度大跳 → 接受",
+    TaskbarPanelWidth.Decision.Accept,
+    TaskbarPanelWidth.Decide(300, 900, 6, 5, false, 0));
+
+// 2.6 小幅变化直接接受
+CheckEq("宽度 +40（阈值内）→ 接受",
+    TaskbarPanelWidth.Decision.Accept,
+    TaskbarPanelWidth.Decide(446, 486, 5, 5, false, 0));
+CheckEq("宽度 +60（边界内）→ 接受",
+    TaskbarPanelWidth.Decision.Accept,
+    TaskbarPanelWidth.Decide(446, 506, 5, 5, false, 0));
+CheckEq("宽度 -60（边界内）→ 接受",
+    TaskbarPanelWidth.Decision.Accept,
+    TaskbarPanelWidth.Decide(446, 386, 5, 5, false, 0));
+
+// 2.7 大跳变：先等稳定，够 tick 后接受（绝不永久锁死）
+CheckEq("大跳变首帧 → 等稳定",
+    TaskbarPanelWidth.Decision.WaitStable,
+    TaskbarPanelWidth.Decide(446, 900, 5, 5, false, 1));
+CheckEq("大跳变第 2 帧 → 仍等稳定",
+    TaskbarPanelWidth.Decision.WaitStable,
+    TaskbarPanelWidth.Decide(446, 900, 5, 5, false, 2));
+CheckEq("大跳变连续 3 帧 → 接受",
+    TaskbarPanelWidth.Decision.Accept,
+    TaskbarPanelWidth.Decide(446, 900, 5, 5, false, 3));
+CheckEq("大跳变连续 5 帧 → 接受",
+    TaskbarPanelWidth.Decision.Accept,
+    TaskbarPanelWidth.Decide(446, 900, 5, 5, false, 5));
+
+// 2.8 阈值随宽度放大（宽面板允许更大的自然变化）
+CheckEq("旧宽 1000、新宽 1300（阈值 500 内）→ 接受",
+    TaskbarPanelWidth.Decision.Accept,
+    TaskbarPanelWidth.Decide(1000, 1300, 5, 5, false, 0));
+CheckEq("旧宽 1000、新宽 1600（超阈值）→ 等稳定",
+    TaskbarPanelWidth.Decision.WaitStable,
+    TaskbarPanelWidth.Decide(1000, 1600, 5, 5, false, 0));
+
+// 2.9 稳定阈值常量与合理性阈值不能被人为改小
+CheckEq("StableTicksRequired = 3", 3, TaskbarPanelWidth.StableTicksRequired);
+CheckEq("MinSaneWidth = 16", 16, TaskbarPanelWidth.MinSaneWidth);
+
+// 2.10 关键不变量：任何「旧宽正常、新宽正常、列数不变、稳定够了」的组合都必须接受
+bool noPermanentLock = true;
+foreach (int oldW in new[] { 100, 446, 1000 })
+{
+    foreach (int newW in new[] { 16, 60, 446, 900, 2000 })
+    {
+        var d = TaskbarPanelWidth.Decide(oldW, newW, 5, 5, false, TaskbarPanelWidth.StableTicksRequired);
+        if (d != TaskbarPanelWidth.Decision.Accept) noPermanentLock = false;
+    }
+}
+Check("稳定足够时永不锁死（15 种组合全部接受）", noPermanentLock);
+
+// ============ 3. 显示位置迁移 ============
+Console.WriteLine();
+Console.WriteLine("== TaskbarAlignMigration ==");
+
+// 3.1 未迁移：忽略存档值，一律落到新默认（右侧）
+CheckEq("未迁移 + 存档 true（老默认）→ 右侧", false, TaskbarAlignMigration.ResolveAlignLeft(true, false));
+CheckEq("未迁移 + 存档 false → 右侧", false, TaskbarAlignMigration.ResolveAlignLeft(false, false));
+
+// 3.2 已迁移：尊重用户选择
+CheckEq("已迁移 + 用户选左侧 → 左侧", true, TaskbarAlignMigration.ResolveAlignLeft(true, true));
+CheckEq("已迁移 + 用户选右侧 → 右侧", false, TaskbarAlignMigration.ResolveAlignLeft(false, true));
+
+// 3.3 迁移只发生一次：标记本身不会被反向改写
+CheckEq("IsMigrated(false) = false", false, TaskbarAlignMigration.IsMigrated(false));
+CheckEq("IsMigrated(true) = true", true, TaskbarAlignMigration.IsMigrated(true));
+
+// 3.4 不变量：迁移之后的任何存档值都必须原样生效（不会每次启动被改回去）
+bool respectsUser = true;
+foreach (bool stored in new[] { true, false })
+{
+    if (TaskbarAlignMigration.ResolveAlignLeft(stored, true) != stored) respectsUser = false;
+}
+Check("迁移后用户选择永不被覆盖", respectsUser);
+
+Console.WriteLine();
+Console.WriteLine("PASS=" + pass + " FAIL=" + fail);
+Console.WriteLine(fail == 0 ? "ALL-OK" : "SOME-FAILED");
+return fail == 0 ? 0 : 1;

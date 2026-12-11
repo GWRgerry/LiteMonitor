@@ -50,7 +50,12 @@ namespace LiteMonitor
         public bool HorizontalFollowsTaskbar { get; set; } = false;
         public bool HideMainForm { get; set; } = false;
         public bool HideTrayIcon { get; set; } = false;
-        public bool TaskbarAlignLeft { get; set; } = true;
+        // 任务栏面板显示位置：false = 右侧（贴托盘左边，任务图标保持左对齐），true = 左侧（挤占式，任务图标整体右移）。
+        // 默认右侧：与历史版本的实际观感一致（历史版本无论设置值如何都贴在托盘左边），左侧作为可选能力保留。
+        public bool TaskbarAlignLeft { get; set; } = false;
+        // 显示位置的默认值由「左侧」改为「右侧」后的一次性迁移标记，
+        // 置位后用户主动选择的「左侧」才会被尊重（见 TaskbarAlignMigration）。
+        public bool TaskbarAlignLeftMigrated { get; set; } = false;
         
         // ★★★ 任务栏：预设模式选择 (1=Bold/Big, 0=Regular/Small) ★★★
         // Default = -1 用于检测老用户迁移

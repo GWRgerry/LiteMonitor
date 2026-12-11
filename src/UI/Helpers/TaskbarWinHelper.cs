@@ -83,6 +83,40 @@ namespace LiteMonitor.src.UI.Helpers
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
         [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
         [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
+        [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+        public const uint GW_CHILD = 5;
+        public const uint GW_HWNDNEXT = 2;
+
+        /// <summary>
+        /// 按类名逐层查找子窗口（广度优先，默认最多 3 层）。
+        ///
+        /// 为什么不用 FindWindowEx：ExplorerPatcher / StartAllBack 改造过的任务栏里，
+        /// Shell_TrayWnd → ReBarWindow32 → MSTaskSwWClass 这条链上的子窗口，
+        /// FindWindowEx 跨进程匹配类名会失败（实测返回 0），但 GetWindow + GetClassName 能正常枚举到。
+        /// 任务栏策略判定与 Win10 挤占布局都依赖这个查找，因此统一走这里。
+        /// </summary>
+        public static IntPtr FindChildByClass(IntPtr parent, string className, int maxDepth = 3)
+        {
+            if (parent == IntPtr.Zero || string.IsNullOrEmpty(className) || maxDepth <= 0) return IntPtr.Zero;
+
+            IntPtr child = GetWindow(parent, GW_CHILD);
+            while (child != IntPtr.Zero)
+            {
+                var sb = new System.Text.StringBuilder(256);
+                GetClassName(child, sb, sb.Capacity);
+                if (string.Equals(sb.ToString(), className, StringComparison.Ordinal))
+                    return child;
+
+                // 深度优先：先在这个子窗口的子树里找，再处理同层下一个兄弟。
+                IntPtr deeper = FindChildByClass(child, className, maxDepth - 1);
+                if (deeper != IntPtr.Zero) return deeper;
+
+                child = GetWindow(child, GW_HWNDNEXT);
+            }
+            return IntPtr.Zero;
+        }
     }
 
     /// <summary>
@@ -99,23 +133,64 @@ namespace LiteMonitor.src.UI.Helpers
         private Rectangle _cachedResult = Rectangle.Empty;
         private bool _isCacheValid = false;
 
-        // [Optimization] 静态缓存系统版本检测结果
-        private static readonly bool _isWin11 = Environment.OSVersion.Version.Major == 10 && Environment.OSVersion.Version.Build >= 22000;
+        // [Optimization] 静态缓存 shell 结构探测结果（探测真实结构，不用版本号拍板）
+        private static readonly bool _useLegacySqueeze = DetectLegacySqueezeLayout();
+
+        // 是否使用 Win10 式「挤占任务列表」布局。供 BizHelper 判断是否需要自己算右侧偏移。
+        public static bool UseLegacySqueezeLayout => _useLegacySqueeze;
 
         public bool UsesInternalLayout => _strategy.HasInternalLayout;
         
         public TaskbarWinHelper(Form form)
         {
             _form = form;
-            // 策略工厂模式：根据系统版本选择合适的集成策略
-            if (_isWin11)
-            {
-                _strategy = new TaskbarStrategyWin11(form);
-            }
-            else
+            // 策略工厂模式：按真实 shell 结构选择（版本号只在探测失败时兜底）。
+            // 不能只看 build：ExplorerPatcher 等工具会把 Win11 任务栏改成 Win10 样式，
+            // 此时 build 仍 ≥ 22000，但必须用挤占式布局，否则面板会被推到任务栏右侧并漂移。
+            if (_useLegacySqueeze)
             {
                 _strategy = new TaskbarStrategyWin10(form);
             }
+            else
+            {
+                _strategy = new TaskbarStrategyWin11(form);
+            }
+        }
+
+        /// <summary>
+        /// 探测当前任务栏是否为 Win10 式结构（Shell_TrayWnd → ReBarWindow32 → MSTaskSwWClass/MSTaskListWClass）。
+        /// 探测不到时按系统 build 号兜底。
+        /// </summary>
+        private static bool DetectLegacySqueezeLayout()
+        {
+            int build = Environment.OSVersion.Version.Build;
+            try
+            {
+                IntPtr hTray = FindWindow("Shell_TrayWnd", null);
+                if (hTray != IntPtr.Zero)
+                {
+                    // 用 GetWindow 逐层查找而不是 FindWindowEx：ExplorerPatcher 改造过的任务栏里
+                    // FindWindowEx 匹配这些类名会返回 0（实测），导致误判成 Win11 结构。
+                    IntPtr hReBar = FindChildByClass(hTray, "ReBarWindow32");
+                    if (hReBar == IntPtr.Zero)
+                        hReBar = FindChildByClass(hTray, "WorkerW");
+
+                    if (hReBar != IntPtr.Zero)
+                    {
+                        IntPtr hList = FindChildByClass(hReBar, "MSTaskSwWClass");
+                        if (hList == IntPtr.Zero)
+                            hList = FindChildByClass(hReBar, "MSTaskListWClass");
+
+                        return TaskbarShellDetector.UseLegacySqueezeLayout(hList != IntPtr.Zero, build);
+                    }
+                }
+            }
+            catch
+            {
+                // 探测异常时退回版本号判断，绝不因为探测失败而崩溃
+            }
+
+            return TaskbarShellDetector.UseLegacySqueezeLayout(false, build);
         }
 
         // =================================================================
@@ -256,7 +331,7 @@ namespace LiteMonitor.src.UI.Helpers
                     // 场景 B: 悬浮模式
                     else
                     {
-                        if (_isWin11)
+                        if (!_useLegacySqueeze)
                         {
                             // [Fix] 增加对垂直任务栏的判断，防止误判
                             // StartAllBack 等软件可能启用垂直任务栏，此时不应应用底部水平任务栏的高度修正
@@ -302,6 +377,9 @@ namespace LiteMonitor.src.UI.Helpers
 
         public static bool IsCenterAligned()
         {
+            // Win10 式任务栏（含 ExplorerPatcher/StartAllBack 改造过的 Win11）本质是左对齐，
+            // 没有「居中」这个概念，读 TaskbarAl 会拿到误导性的值。
+            if (_useLegacySqueeze) return false;
             if (Environment.OSVersion.Version.Major < 10 || Environment.OSVersion.Version.Build < 22000) 
                 return false;
             try
@@ -325,7 +403,7 @@ namespace LiteMonitor.src.UI.Helpers
         public static int GetWidgetsWidth()
         {
             int dpi = GetTaskbarDpi();
-            if (_isWin11)
+            if (!_useLegacySqueeze)
             {
                 string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 string pkg = Path.Combine(local, "Packages");

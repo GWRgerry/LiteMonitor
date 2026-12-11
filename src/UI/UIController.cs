@@ -388,7 +388,8 @@ namespace LiteMonitor
         }
 
         /// <summary>
-        /// 在任务栏列中插入「每核心占用」合成列（紧跟在 CPU.Load 列之后，找不到则放最前）。
+        /// 在任务栏列中插入「每核心占用」合成列：插在 CPU 占用列之前，使条带紧贴 CPU 位于面板最左。
+        /// 找不到 CPU 占用列时放最前（索引 0）。定位规则在 CpuCoreBarGeometry.ResolveInsertIndex，
         /// 该列只存在于内存，不影响 settings.json 的监控项列表。
         /// </summary>
         private void InsertCpuCoresColumn(List<Column> cols)
@@ -402,15 +403,15 @@ namespace LiteMonitor
                 CoreLoads = _cpuCoreLoads
             };
 
-            int insertAt = 0;
-            for (int i = 0; i < cols.Count; i++)
+            var topKeys = new List<string?>(cols.Count);
+            var bottomKeys = new List<string?>(cols.Count);
+            foreach (var col in cols)
             {
-                if (cols[i].Top?.Key == "CPU.Load" || cols[i].Bottom?.Key == "CPU.Load")
-                {
-                    insertAt = i + 1;
-                    break;
-                }
+                topKeys.Add(col.Top?.Key);
+                bottomKeys.Add(col.Bottom?.Key);
             }
+
+            int insertAt = CpuCoreBarGeometry.ResolveInsertIndex(topKeys, bottomKeys);
             cols.Insert(insertAt, new Column { Top = item });
         }
 

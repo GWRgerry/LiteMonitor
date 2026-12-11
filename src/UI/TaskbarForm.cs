@@ -36,6 +36,13 @@ namespace LiteMonitor
         // [保护] 上一次完成布局时的列数（Build 不会增删列，只能与上一次布局比较列数是否变化）
         private int _lastBuildColCount;
 
+        // [护栏] 大跳变时待确认的新宽度与已连续观测到的 tick 数。
+        // 旧实现只靠「超过阈值就忽略」，一旦宽度被写成异常小值（如 2px）就永久锁死，
+        // 因为 jumpLimit = max(60, 2/2) = 60 让随后任何正常宽度都超阈值。
+        // 现在按 TaskbarPanelWidth.Decide 分三档：不可信→保留旧值；跳变大→等连续稳定；其余→直接应用。
+        private int _pendingWidth;
+        private int _pendingWidthCount;
+
         // [自愈] 当前 layout 生效的 DPI 缩放。HorizontalLayout 只在构造时快照 DPI，
         // 远程桌面（Todesk 虚拟显示器）会话切换会让任务栏 DPI 变化，
         // 不重建 layout 就会一直沿用旧缩放，面板宽度再也回不来（必须重启软件）。
@@ -65,7 +72,7 @@ namespace LiteMonitor
             _mainForm = mainForm;
             TargetDevice = _cfg.TaskbarMonitorDevice;
 
-            _isWin11 = Environment.OSVersion.Version >= new Version(10, 0, 22000);
+            _isWin11 = !TaskbarWinHelper.UseLegacySqueezeLayout;
 
             // 初始化组件
             _winHelper = new TaskbarWinHelper(this);
@@ -126,8 +133,19 @@ namespace LiteMonitor
             if (_cols != null && _cols.Count > 0)
             {
                 _layout.Build(_cols, _bizHelper.Height);
-                Width = _layout.PanelWidth;
-                _lastBuildColCount = _cols.Count; // 这里已按新宽度应用，列数基准同步更新
+                // [护栏] 只接受可信宽度：重载布局时测量可能因远程会话切换而失效（PanelWidth 退化成 pad*2=2），
+                // 直接写进 Width 会让 Tick 的突变保护永久锁死在这个坏值上。
+                if (TaskbarPanelWidth.IsSane(_layout.PanelWidth))
+                {
+                    Width = _layout.PanelWidth;
+                    _lastBuildColCount = _cols.Count; // 这里已按新宽度应用，列数基准同步更新
+                }
+                else
+                {
+                    UiWidthLog.Note($"重载布局时宽度不可信，保持旧宽度 old={Width} new={_layout.PanelWidth}");
+                }
+                _pendingWidth = _layout.PanelWidth;
+                _pendingWidthCount = 1;
                 _bizHelper.UpdatePlacement(Width);
             }
             Invalidate();
@@ -264,8 +282,18 @@ namespace LiteMonitor
             if (_cols != null && _cols.Count > 0)
             {
                 _layout.Build(_cols, _bizHelper.Height);
-                Width = _layout.PanelWidth;
-                _lastBuildColCount = _cols.Count;
+                // [护栏] 同 ReloadLayout：DPI 切换瞬间测量可能读不到字形，别把 2px 写进 Width。
+                if (TaskbarPanelWidth.IsSane(_layout.PanelWidth))
+                {
+                    Width = _layout.PanelWidth;
+                    _lastBuildColCount = _cols.Count;
+                }
+                else
+                {
+                    UiWidthLog.Note($"DPI 重建时宽度不可信，保持旧宽度 old={Width} new={_layout.PanelWidth}");
+                }
+                _pendingWidth = _layout.PanelWidth;
+                _pendingWidthCount = 1;
                 _lastLayoutSignature = _layout.GetLayoutSignature(_cols) + "_" + _bizHelper.Height;
                 _bizHelper.UpdatePlacement(Width);
             }
@@ -365,19 +393,28 @@ namespace LiteMonitor
                     _layout.Build(_cols, _bizHelper.Height);
                     int newWidth = _layout.PanelWidth;
 
-                    // [保护] 列数没变却出现大幅宽度跳变（超过 max(60, 当前宽度/2)）时判为异常突变：
-                    // 远程桌面（Todesk 虚拟显示器）会话切换时测量基准会在 96/120 DPI 之间来回跳，
-                    // 直接应用会让面板反复收缩抖动。这里沿用旧宽度，不把异常宽度交给 UpdatePlacement。
-                    int jumpLimit = Math.Max(60, oldWidth / 2);
-                    if (!isUninitialized && oldWidth > 0
-                        && colCount == _lastBuildColCount
-                        && Math.Abs(newWidth - oldWidth) > jumpLimit)
+                    // [护栏] 大跳变需要连续稳定若干 tick 才认账，避免把单帧异常宽度写进去；
+                    // 但绝不永久锁死：旧宽度异常（如被写成 2px）时直接接受任何合理的新宽度。
+                    if (newWidth == _pendingWidth) _pendingWidthCount++;
+                    else { _pendingWidth = newWidth; _pendingWidthCount = 1; }
+
+                    var decision = TaskbarPanelWidth.Decide(
+                        oldWidth, newWidth, colCount, _lastBuildColCount,
+                        isUninitialized, _pendingWidthCount);
+
+                    if (decision == TaskbarPanelWidth.Decision.Accept)
                     {
-                        UiWidthLog.Note($"宽度突变被忽略 old={oldWidth} new={newWidth} cols={colCount}");
+                        Width = newWidth;
+                    }
+                    else if (decision == TaskbarPanelWidth.Decision.KeepOld)
+                    {
+                        // 测得的宽度不可能正常显示（远程会话切换时桌面 DC 量不到字形），
+                        // 保留旧宽度，等测量恢复正常。
+                        UiWidthLog.Note($"宽度测量不可信，保持旧宽度 old={oldWidth} new={newWidth} cols={colCount}");
                     }
                     else
                     {
-                        Width = newWidth;
+                        UiWidthLog.Note($"宽度突变待确认 old={oldWidth} new={newWidth} cols={colCount} n={_pendingWidthCount}");
                     }
 
                     Height = _bizHelper.Height;

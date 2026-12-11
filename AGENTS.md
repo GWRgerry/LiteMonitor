@@ -32,22 +32,25 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 10 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`。
+- `test/` 下 11 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
   `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限；
   `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`），
   以及 `UIUtils.FormatNumber` 的格式化结果与真实设置页控件显示文本；
   `任务栏分列回归` 覆盖 `TaskbarPairing` 的两两分组与「换列」语义；
   `任务栏留空列回归` 直接调用 `HorizontalLayout.Build`，验证「换列留空」列不会被压成 0 宽、
-  下排为 `Rectangle.Empty`、上排保持顶部对齐，且面板模式不受该标记影响。
+  下排为 `Rectangle.Empty`、上排保持顶部对齐，且面板模式不受该标记影响；
+  `任务栏策略回归` 覆盖 `TaskbarShellDetector.UseLegacySqueezeLayout` 的结构优先判定
+  与 `TaskbarPanelWidth.Decide` 的宽度护栏三档（Accept/KeepOld/WaitStable）。
 
 ```powershell
 dotnet run --project test/电池回归/电池回归.csproj -c Release
-dotnet run --project test/每核占用回归/每核占用回归.csproj -c Release   # 139 项断言
+dotnet run --project test/每核占用回归/每核占用回归.csproj -c Release   # 150 项断言
 dotnet run --project test/刷新率回归/刷新率回归.csproj -c Release       # 43 项断言
 dotnet run --project test/校准行布局回归/校准行布局回归.csproj -c Release  # 146 项断言
 dotnet run --project test/任务栏分列回归/任务栏分列回归.csproj -c Release      # 30 项断言
 dotnet run --project test/任务栏留空列回归/任务栏留空列回归.csproj -c Release  # 22 项断言
+dotnet run --project test/任务栏策略回归/任务栏策略回归.csproj -c Release      # 29 项断言
 ```
 
 - **改 `src/Core` 或 WebServer 的公共代码时注意 `test/反馈核验`**：该工程 `EnableDefaultCompileItems=false`，
@@ -92,7 +95,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 电池指标（`BAT.*`）优先走 `BatteryService` 里的原生读取器 `BatteryReader`（句柄失效自动重枚举），LHM 传感器只作兜底；改这块时保持 `BatteryDevice` 的两种 `BATTERY_INFORMATION` 布局兼容与插电/放电符号约定。
 - 网页端自定义配置存在 `settings.json` 的 `WebUi` 节（`src/Core/WebUiConfig.cs`），整页模板占位符为 `FAVICON`、`AUTH_REQUIRED`、`WEBUI_JSON`；改内置页 `WebPageContent.IndexHtml` 时不要引入新的双花括号占位符以外的模板语法。
 - 任务栏布局的 DPI 必须与任务栏自身同源：`HorizontalLayout.ResolveDpiScale()` 在任务栏模式优先 `TaskbarWinHelper.GetTaskbarDpi()`（`GetDpiForWindow(Shell_TrayWnd)`），不要直接用 `Graphics.FromHwnd(IntPtr.Zero)` 的桌面 DC —— 远程桌面/虚拟显示器下两者会不一致，导致整窗宽度按比例（如 ×0.8）收缩。
-- 任务栏宽度变更要走稳定化：`TaskbarForm` 的布局签名需连续 2 tick 稳定才重建，宽度突变超过 `max(60, 旧宽/2)` 时先不应用；DPI 变化由 `TryRelayoutOnDpiChange()` 自动重建，不要求用户重启。异常写入 exe 同目录 `LiteMonitor_Ui.log`（`src/UI/Helpers/UiWidthLog.cs`，已限流）。
+- 任务栏策略必须按**真实 shell 结构**探测，不能用系统版本号判断：`TaskbarWinHelper.DetectLegacySqueezeLayout()` 走
+  `Shell_TrayWnd → ReBarWindow32 → MSTaskSwWClass/MSTaskListWClass`，命中即选 `TaskbarStrategyWin10`（挤占式），
+  否则才看 `osBuild < 22000`（判定逻辑在 `src/Core/TaskbarShellDetector.cs`）。原因：ExplorerPatcher 之类工具能把 Win11
+  的任务栏改回 Win10 结构，版本号会误判成 Win11 策略，表现为面板被塞到托盘左边并随会话漂移。
+- **子窗口探测不要用 `FindWindowEx`**：ExplorerPatcher 改造过的任务栏里 `FindWindowEx(rebar, 0, "MSTaskSwWClass", null)`
+  返回 0（跨进程类名匹配不上），必须用 `TaskbarWinHelper.FindChildByClass()`（`GetWindow(GW_CHILD)` + `GetClassName` + `GW_HWNDNEXT` 深度走查）。
+- 任务栏宽度变更要走稳定化 + **护栏**：`TaskbarForm` 的布局签名需连续 2 tick 稳定才重建；宽度应用统一走
+  `src/Core/TaskbarPanelWidth.cs` 的 `Decide()` 三档（`Accept` / `KeepOld` / `WaitStable`），大跳变需连续
+  `StableTicksRequired = 3` tick 确认才接受，宽度 `< MinSaneWidth = 16` 一律视为测量失败保持旧值。
+  **不要写成「超过阈值就永久忽略」**：旧宽度已经异常（如被写成 2px）时必须靠「旧宽不可信就接受新值」自愈，
+  否则会永久锁死在 2px。`ReloadLayout()` 与 `TryRelayoutOnDpiChange()` 两处直接写 `Width` 的路径也要先过 `IsSane`。
+  DPI 变化由 `TryRelayoutOnDpiChange()` 自动重建，不要求用户重启。异常写入 exe 同目录 `LiteMonitor_Ui.log`（`src/UI/Helpers/UiWidthLog.cs`，已限流）。
 - 文本类指标（`MEM.Committed`、`MEM.Virtual`、`BAT.Remain`、`BAT.Wh`）走 `src/Core/TextMetrics.cs`：`MetricUtils.GetType` 判为 `Text`，`TextValue` 由 `TextMetrics.GetText(key)` 提供且 `Value = null`，**不参与数值平滑**；进度条只有在 `TextMetrics.GetUsageRatio(key)` 返回非空（真有「已用/总量」比例，如 `MEM.Committed`/`MEM.Virtual`）时才画。新增此类键必须同时登记到 `InitDefaultItems`、`Keys` 数组与 9 份语言包，并确认 `UIGroup` 落点（`MEM.Committed`/`MEM.Virtual` 归 `HOST`）。
 - FPS 是**反向指标**：`MetricUtils.GetState` 中低于 `Thresholds.Fps.Crit` 判红、低于 `Warn` 判黄（默认 30/45），不要把它放回「自适应百分比越高越红」的分支。
 - 电池文本项的两个开关（`Settings.BatteryShowRemain`、`Settings.BatteryShowWh`）与可见性是双向同步的：改开关后调 `SyncBatteryTextVisibility()`，直接改 `VisibleInPanel` 后调 `SyncBatteryTextSwitchesFromItems()`，两边不要各写一套判断。
@@ -103,6 +117,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
   不要试图塞一个 `Top = null` 的空列——`col.ColumnWidth = Math.Max(widthTop, widthBottom)` 会把它压成 0 宽。
   这个标记是逐项布尔字段，不走 `SettingsHelper` 标准键白名单，不需要新增 `MonitorItemConfig` 键。
 - 任务栏「每核心 CPU 占用」条带（`src/UI/CpuCoreBarGeometry.cs` + `TaskbarRenderer.DrawCpuCores`）：条带是**合成列**（`Key = CPU.Cores`），不写回 `MonitorItems`，因此不要试图用 `MonitorItemConfig` 或标准键白名单去配置它；开关是 `Settings.TaskbarShowCpuCores`（默认 true）。几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。
+  条带列的位置由 `CpuCoreBarGeometry.ResolveInsertIndex` 决定：**插在 CPU 占用列之前**（面板最左侧、紧贴 CPU），不是其后；找不到 `CPU.Load` 列时退回索引 0。改位置时改这个纯函数，不要在 `UIController` 里再写一套索引判断。
 - 设置页数字输入框的回填统一走 `src/Core/UIUtils.cs` 的 `UIUtils.FormatNumber`（最多 2 位小数、去掉末尾 0、
   固定用 `.` 作小数点，InvariantCulture）。**不要写 `((int)get()).ToString()`**——上限是 float，强转会吃掉小数
   （12.6 → 12、1.6 → 1）；**也不要直接 `ToString()`**——float 转 double 会带出 `9.10000038146973` 这种尾巴。

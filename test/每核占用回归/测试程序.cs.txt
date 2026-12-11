@@ -23,6 +23,7 @@ internal static class Program
         TestNoOverlap();
         TestColumnRendering();
         TestDrawAreaAndHeight();
+        TestInsertIndexBeforeCpuLoad();
 
         // 条带渐变（颜色点解析 / 规范化 / 插值 / 色带位置）
         TestGradientParsing();
@@ -375,6 +376,48 @@ internal static class Program
         // 小数百分比写回时取整
         var frac = CpuCoreGradient.ToSettings(new[] { new GradientStop(33.7f, 0x11, 0x22, 0x33) });
         Check("小数百分比写回取整为 34", frac[0] == "34:#112233", frac[0]);
+    }
+
+    // 条带列定位：必须插在 CPU 占用列之前（面板最左），紧贴 CPU；找不到锚点时退回最前
+    private static void TestInsertIndexBeforeCpuLoad()
+    {
+        // CPU.Load 在最前：插到索引 0，条带仍在它前面
+        int i0 = CpuCoreBarGeometry.ResolveInsertIndex(
+            new[] { "CPU.Load", "GPU.Load", "MEM.Load" },
+            new string?[] { "CPU.Temp", "GPU.Temp", "MEM.Load" });
+        Check("条带插在 CPU.Load 之前(索引0)", i0 == 0, i0.ToString());
+
+        // CPU.Load 在中间（第 2 列是 GPU.Load）：索引 2
+        int i2 = CpuCoreBarGeometry.ResolveInsertIndex(
+            new[] { "DASH.HOST", "GPU.Load", "CPU.Load", "MEM.Load" },
+            new string?[] { "DASH.Time", "GPU.Temp", null, "MEM.Load" });
+        Check("条带插在 CPU.Load 之前(索引2)", i2 == 2, i2.ToString());
+
+        // CPU.Load 出现在上排之外的底排：同样按该列索引插入
+        int iB = CpuCoreBarGeometry.ResolveInsertIndex(
+            new[] { "GPU.Load", "GPU.Temp", "MEM.Load" },
+            new string?[] { "GPU.Temp", "CPU.Load", "MEM.Load" });
+        Check("底排 CPU.Load 也作为锚点(索引1)", iB == 1, iB.ToString());
+
+        // 没有 CPU.Load：退回面板最左
+        int iNone = CpuCoreBarGeometry.ResolveInsertIndex(
+            new[] { "GPU.Load", "MEM.Load" }, new string?[] { null, "MEM.Load" });
+        Check("无 CPU.Load 时退回索引0", iNone == 0, iNone.ToString());
+
+        // 空列表 / null：不抛异常，返回 0
+        Check("空列表返回0", CpuCoreBarGeometry.ResolveInsertIndex(Array.Empty<string?>(), Array.Empty<string?>()) == 0);
+        Check("null 返回0", CpuCoreBarGeometry.ResolveInsertIndex(null, null) == 0);
+        Check("上下列数不等取较短", CpuCoreBarGeometry.ResolveInsertIndex(
+            new[] { "GPU.Load", "CPU.Load" }, new[] { "GPU.Temp" }) == 0);
+
+        // 插入后顺序：条带必须紧挨 CPU 左侧、且全表第一个
+        var cols = new List<string?> { "CPU.Load", "GPU.Load", "MEM.Load" };
+        cols.Insert(CpuCoreBarGeometry.ResolveInsertIndex(cols, new string?[] { "CPU.Temp", "GPU.Temp", null }), "CPU.Cores");
+        Check("插入后第一位是条带", cols[0] == "CPU.Cores", cols[0]);
+        Check("插入后第二位是 CPU.Load", cols[1] == "CPU.Load", cols[1]);
+        Check("插入后总列数+1", cols.Count == 4, cols.Count.ToString());
+
+        Check("锚点键常量为 CPU.Load", CpuCoreBarGeometry.AnchorKey == "CPU.Load", CpuCoreBarGeometry.AnchorKey);
     }
 
     private static void Check(string name, bool ok, string? actual = null)

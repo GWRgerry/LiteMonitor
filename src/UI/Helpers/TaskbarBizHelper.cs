@@ -21,6 +21,8 @@ namespace LiteMonitor.src.UI.Helpers
         private int _taskbarHeight = 32;
         private IntPtr _hTaskbar = IntPtr.Zero;
         private IntPtr _hTray = IntPtr.Zero;
+        // 用 shell 结构而不是版本号：ExplorerPatcher 把 Win11 任务栏改成 Win10 式时，
+        // build 仍是 22000+，但右侧预留宽度（timeWidth）不该按 Win11 算。
         private bool _isWin11;
         
         // 样式相关
@@ -38,7 +40,7 @@ namespace LiteMonitor.src.UI.Helpers
             _form = form;
             _cfg = cfg;
             _winHelper = winHelper;
-            _isWin11 = Environment.OSVersion.Version >= new Version(10, 0, 22000);
+            _isWin11 = !TaskbarWinHelper.UseLegacySqueezeLayout;
         }
 
         // =================================================================

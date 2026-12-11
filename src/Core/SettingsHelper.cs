@@ -75,6 +75,14 @@ namespace LiteMonitor
                 s.TaskbarPresetStyle = (Math.Abs(s.TaskbarFontSize - Settings.DEFAULT_TB_SIZE_REGULAR) < 0.1f) ? 0 : 1;
             }
 
+            // [Migration] 任务栏显示位置：老配置里的 TaskbarAlignLeft=true 是历史默认值，不是用户选择。
+            // 一次性改成新默认（右侧）并置位标记；之后用户在设置页选的「左侧」会被保留。
+            if (!s.TaskbarAlignLeftMigrated)
+            {
+                s.TaskbarAlignLeft = TaskbarAlignMigration.ResolveAlignLeft(s.TaskbarAlignLeft, false);
+                s.TaskbarAlignLeftMigrated = true;
+            }
+
             s.InternAllStrings();
             
             return s;
