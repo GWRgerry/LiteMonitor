@@ -136,6 +136,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
   绘制只有一处实现：`src/UI/CpuCoreBarPainter`（`ReloadGradient` 缓存 1px 色带位图 + `Draw`），任务栏与主面板都转调它，不要在任一端再写一套画笔；
   主面板的条带项由 `UIController.InsertPanelCpuCoresItem()` 在 `CPU.Load` 之后插一条 `MetricRenderStyle.CoreBars` 的 `MetricItem`（`UILayout` 里独占一行）。
   网页端由 `LiteWebServer.WriteSnapshotJson` 输出 `cpuCores{loads,grad,stops}` 字段（仅在开关开启时输出），页面侧 `renderCores` 负责画。
+  条带负载数组要**与桌面端同口径沿用上一帧**：`GetCpuCoreLoads()` 在硬件重载/枚举期间会返回 null，
+  网页端若直接输出会每几帧闪一次空条带（实测 20 次采样 12 次为空）。`LiteWebServer` 用 `_lastCoreLoads` 缓存：
+  开关关闭立刻清空，取到非空就更新，取不到就沿用上一帧——不要在网页端另写一套判断。
   几何规则全部集中在 `CpuCoreBarGeometry`（宽度上限、降级、DPI），改绘制时不要在那里之外再收一次宽度；条带**只画负载彩条、不画轨道底色也不填背景**，透明键区域必须保持镂空。垂直任务栏不显示条带。
   条带列的位置由 `CpuCoreBarGeometry.ResolveInsertIndex` 决定：**插在 CPU 占用列之前**（面板最左侧、紧贴 CPU），不是其后；找不到 `CPU.Load` 列时退回索引 0。改位置时改这个纯函数，不要在 `UIController` 里再写一套索引判断。
 - 设置页数字输入框的回填统一走 `src/Core/UIUtils.cs` 的 `UIUtils.FormatNumber`（最多 2 位小数、去掉末尾 0、
