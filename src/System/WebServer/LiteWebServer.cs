@@ -20,6 +20,11 @@ namespace LiteMonitor.src.WebServer
         public string CurrentPassword { get;set; }
 
         private readonly Settings _cfg;
+
+        // 上一帧有效的每核心负载。硬件重载/枚举期间 GetCpuCoreLoads 会短暂返回 null，
+        // 桌面端用的是 UIController._cpuCoreLoads 缓存，网页端保持同一口径：
+        // 只在拿到有效数据时替换，暂时取不到就沿用上一帧，避免条带闪烁（也不影响 items 的既有行为）。
+        private float[]? _lastCoreLoads;
         
         // [Refactor] Decoupled WebSocket Logic
         private readonly WebSessionManager _sessionManager;
@@ -161,6 +166,10 @@ namespace LiteMonitor.src.WebServer
             // 配色与桌面端同源：同一个 CpuCoreGradient，前端按百分比在色带上取色。
             bool showCores = _cfg.WebShowCpuCores;
             float[]? coreLoads = showCores ? hw.GetCpuCoreLoads() : null;
+            // 暂时取不到（硬件重载中）就沿用上一帧，避免条带每两帧闪一次；关闭开关时立刻停用
+            if (!showCores) _lastCoreLoads = null;
+            else if (coreLoads != null && coreLoads.Length > 0) _lastCoreLoads = coreLoads;
+            else coreLoads = _lastCoreLoads;
             if (showCores && coreLoads != null && coreLoads.Length > 0)
             {
                 writer.WriteStartObject("cpuCores");
