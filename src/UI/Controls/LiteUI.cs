@@ -61,9 +61,26 @@ namespace LiteMonitor.src.UI.Controls
         }
     }
 
+    /// <summary>
+    /// 一行阈值设置：[启用] 勾选框 + 标题 + 警告值 ➜ 严重值。
+    ///
+    /// 勾选框绑定 <see cref="ValueRange.Enabled"/>：取消勾选后该类别始终显示正常色，
+    /// 已填的阈值仍保留在配置里（不清空），用户可以随时勾回来。
+    /// 不带勾选框的老调用方式由三参构造函数保持可用，行为与历史版本完全一致。
+    /// </summary>
     public class LiteThresholdRow : Panel
     {
+        /// <summary>老构造方式（无勾选框）：始终参与变色判定。</summary>
         public LiteThresholdRow(SettingsPageBase page, string title, string unit, ValueRange range)
+            : this(page, title, unit, range, false, "")
+        {
+        }
+
+        /// <summary>
+        /// showEnable=true 时在行首画一个「启用」勾选框；enableText 为勾选框文案（空串则只有方框）。
+        /// </summary>
+        public LiteThresholdRow(SettingsPageBase page, string title, string unit, ValueRange range,
+                                bool showEnable, string enableText)
         {
             this.Height = UIUtils.S(40);
             this.Margin = new Padding(0);
@@ -84,13 +101,13 @@ namespace LiteMonitor.src.UI.Controls
                 BackColor = Color.Transparent, Padding = new Padding(0)
             };
 
-            // Inputs
-            var inputWarn = new LiteNumberInput(range.Warn.ToString(), unit, LanguageManager.T("Menu.ValueWarnColor"), 140, UIColors.TextWarn);
+            // Inputs（回填统一走 UIUtils.FormatNumber，避免 float 尾巴，见 AGENTS.md）
+            var inputWarn = new LiteNumberInput(UIUtils.FormatNumber(range.Warn), unit, LanguageManager.T("Menu.ValueWarnColor"), 140, UIColors.TextWarn);
             inputWarn.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
             
             var arrow = new Label { Text = "➜", AutoSize = true, ForeColor = Color.LightGray, Font = new Font("Microsoft YaHei UI", 9F), Margin = UIUtils.S(new Padding(5, 4, 5, 0)) };
             
-            var inputCrit = new LiteNumberInput(range.Crit.ToString(), unit, LanguageManager.T("Menu.ValueCritColor"), 140, UIColors.TextCrit);
+            var inputCrit = new LiteNumberInput(UIUtils.FormatNumber(range.Crit), unit, LanguageManager.T("Menu.ValueCritColor"), 140, UIColors.TextCrit);
             inputCrit.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
 
             // Immediate Binding
@@ -98,9 +115,19 @@ namespace LiteMonitor.src.UI.Controls
             inputCrit.Inner.TextChanged += (s, e) => range.Crit = inputCrit.ValueDouble;
 
             page.RegisterRefresh(() => {
-                inputWarn.Inner.Text = range.Warn.ToString();
-                inputCrit.Inner.Text = range.Crit.ToString();
+                inputWarn.Inner.Text = UIUtils.FormatNumber(range.Warn);
+                inputCrit.Inner.Text = UIUtils.FormatNumber(range.Crit);
             });
+
+            // [启用] 勾选框：行首，风格与同页其它勾选项一致
+            LiteCheck? chkOn = null;
+            if (showEnable)
+            {
+                chkOn = new LiteCheck(range.Enabled, enableText) { ForeColor = UIColors.TextMain };
+                chkOn.CheckedChanged += (s, e) => range.Enabled = chkOn.Checked;
+                page.RegisterRefresh(() => chkOn.Checked = range.Enabled);
+                this.Controls.Add(chkOn);
+            }
 
             rightBox.Controls.Add(inputWarn);
             rightBox.Controls.Add(arrow);
@@ -109,7 +136,13 @@ namespace LiteMonitor.src.UI.Controls
 
             // Layout
             this.Layout += (s, e) => {
-                lblTitle.Location = new Point(UIUtils.S(5), (this.Height - lblTitle.Height) / 2);
+                int left = UIUtils.S(5);
+                if (chkOn != null)
+                {
+                    chkOn.Location = new Point(left, (this.Height - chkOn.Height) / 2);
+                    left = chkOn.Right + UIUtils.S(8);
+                }
+                lblTitle.Location = new Point(left, (this.Height - lblTitle.Height) / 2);
                 rightBox.Location = new Point(this.Width - rightBox.Width - UIUtils.S(5), (this.Height - rightBox.Height) / 2);
             };
             

@@ -15,7 +15,14 @@ namespace LiteMonitor.src.Core
         public const int MaxItemKeyLength = 64;
         public const int MaxRequestBodyBytes = 640 * 1024; // 覆盖 256 KB 模板 + JSON 转义余量
 
-        public string Theme { get; set; } = "dark";       // dark | light
+        public string Theme { get; set; } = "dark";       // dark | light | auto
+        public string CardStyle { get; set; } = "classic"; // classic（圆环+数值行）| chart（左侧历史曲线 + 右侧指标行）
+        /// <summary>
+        /// 配色是否跟随桌面端当前主题（settings.json 的 Skin）。
+        /// 为 true 时服务端把 ThemeManager.Current 的颜色下发到 sys.theme，网页端用它覆盖 --bg/--card/--c-0 等，
+        /// 用户在网页里手调的颜色仍然生效（只改用户明确改过的字段），详见 WebPageContent 的 applyDesktopTheme。
+        /// </summary>
+        public bool FollowDesktopTheme { get; set; } = false;
         public string Accent { get; set; } = "#10b981";
         public string Bg { get; set; } = "#09090b";
         public string Card { get; set; } = "#141417";
@@ -65,7 +72,9 @@ namespace LiteMonitor.src.Core
         {
             error = "";
 
-            Theme = string.Equals(Theme, "light", StringComparison.OrdinalIgnoreCase) ? "light" : "dark";
+            // theme：dark / light / auto（auto = 跟随桌面端主题，等价于打开 FollowDesktopTheme）
+            Theme = NormalizeEnum(Theme, "auto", "light", "dark");
+            CardStyle = NormalizeEnum(CardStyle, "classic", "chart");
             Density = string.Equals(Density, "compact", StringComparison.OrdinalIgnoreCase) ? "compact" : "normal";
 
             Accent = NormalizeColor(Accent, "#10b981");
@@ -96,6 +105,20 @@ namespace LiteMonitor.src.Core
             HiddenItems = SanitizeKeys(HiddenItems);
             ItemOrder = SanitizeKeys(ItemOrder);
             return true;
+        }
+
+        /// <summary>把枚举串规整到允许集合（忽略大小写），不在集合里就用 fallback。</summary>
+        private static string NormalizeEnum(string? value, params string[] allowed)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return allowed[0];
+            string v = value.Trim();
+            for (int i = 0; i < allowed.Length; i++)
+            {
+                if (string.Equals(v, allowed[i], StringComparison.OrdinalIgnoreCase)) return allowed[i];
+            }
+            // 注意：allowed[0] 是 fallback（classic / auto），不是「第一项」；
+            // 调用方约定把 fallback 放在最前面。
+            return allowed[0];
         }
 
         private static string NormalizeColor(string? value, string fallback)

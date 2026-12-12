@@ -1,0 +1,221 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using LiteMonitor.src.Core;
+
+namespace 网页主题回归
+{
+    /// <summary>
+    /// WebThemePalette 的机器回归：确保「桌面主题色 → 网页 CSS 变量」的换算稳定。
+    /// 覆盖十六进制解析、层级亮度混合、浅色判定、CSS 变量顺序与非法输入回退。
+    /// </summary>
+    internal static class Program
+    {
+        private static int _pass;
+        private static int _fail;
+
+        private static void Check(string name, bool ok)
+        {
+            if (ok) { _pass++; }
+            else { _fail++; Console.WriteLine("FAIL: " + name); }
+        }
+
+        private static void CheckEq(string name, string actual, string expected)
+        {
+            bool ok = string.Equals(actual, expected, StringComparison.Ordinal);
+            Check(name + " (got=" + actual + " want=" + expected + ")", ok);
+        }
+
+        private static void CheckEqD(string name, double actual, double expected, double eps = 0.0005)
+        {
+            bool ok = Math.Abs(actual - expected) <= eps;
+            Check(name + " (got=" + actual + " want=" + expected + ")", ok);
+        }
+
+        private static int Main(string[] args)
+        {
+            TestParseHex();
+            TestToHex();
+            TestLuminance();
+            TestBlend();
+            TestBuildFromColorConfig();
+            TestBuildFromTheme();
+            TestBuildNull();
+            TestInvalidColors();
+            TestToCssVars();
+
+            Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
+            Console.WriteLine(_fail == 0 ? "ALL-OK" : "HAS-FAILURE");
+            return _fail == 0 ? 0 : 1;
+        }
+
+        private static void TestParseHex()
+        {
+            var c = WebThemePalette.ParseHex("#10b981");
+            Check("parse 三位组非空", c != null);
+            if (c != null)
+            {
+                Check("parse r=16", c.Value.r == 16);
+                Check("parse g=185", c.Value.g == 185);
+                Check("parse b=129", c.Value.b == 129);
+            }
+
+            var upper = WebThemePalette.ParseHex("#ABCDEF");
+            Check("parse 大写可解析", upper != null && upper.Value.r == 171 && upper.Value.g == 205 && upper.Value.b == 239);
+
+            Check("parse 空串返回 null", WebThemePalette.ParseHex("") == null);
+            Check("parse null 返回 null", WebThemePalette.ParseHex(null!) == null);
+            Check("parse 缺 # 返回 null", WebThemePalette.ParseHex("10b981") == null);
+            Check("parse 长度不足返回 null", WebThemePalette.ParseHex("#10b98") == null);
+            Check("parse 长度过长返回 null", WebThemePalette.ParseHex("#10b9810") == null);
+            Check("parse 非十六进制返回 null", WebThemePalette.ParseHex("#10x981") == null);
+            Check("parse 首尾空白可容错", WebThemePalette.ParseHex("  #000000  ") != null);
+        }
+
+        private static void TestToHex()
+        {
+            CheckEq("toHex 基本", WebThemePalette.ToHex(16, 185, 129), "#10b981");
+            CheckEq("toHex 小写输出", WebThemePalette.ToHex(171, 205, 239), "#abcdef");
+            CheckEq("toHex 越界上限压到 ff", WebThemePalette.ToHex(300, 300, 300), "#ffffff");
+            CheckEq("toHex 越界下限压到 00", WebThemePalette.ToHex(-5, -5, -5), "#000000");
+            CheckEq("toHex 全零", WebThemePalette.ToHex(0, 0, 0), "#000000");
+        }
+
+        private static void TestLuminance()
+        {
+            CheckEqD("luminance 纯黑为 0", WebThemePalette.Luminance("#000000"), 0.0);
+            CheckEqD("luminance 纯白为 1", WebThemePalette.Luminance("#ffffff"), 1.0);
+            Check("luminance 非法颜色返回 0", Math.Abs(WebThemePalette.Luminance("nope")) < 1e-9);
+            // 0.2126R + 0.7152G + 0.0722B
+            double grey = (0.2126 * 128 + 0.7152 * 128 + 0.0722 * 128) / 255.0;
+            CheckEqD("luminance 中性灰", WebThemePalette.Luminance("#808080"), grey);
+            Check("深色背景判为非浅色", WebThemePalette.Luminance("#09090b") < 0.55);
+            Check("白背景判为浅色", WebThemePalette.Luminance("#ffffff") > 0.55);
+        }
+
+        private static void TestBlend()
+        {
+            // 深色背景向白偏移，结果必须比原色亮
+            string dark = WebThemePalette.Blend("#000000", 0.12);
+            CheckEq("深色 blend 0.12 得到 1f1f1f", dark, "#1f1f1f");
+            Check("深色 blend 后亮度上升", WebThemePalette.Luminance(dark) > WebThemePalette.Luminance("#000000"));
+
+            // 浅色背景向黑偏移，结果必须比原色暗
+            string light = WebThemePalette.Blend("#ffffff", 0.12);
+            CheckEq("浅色 blend 0.12 得到 e0e0e0", light, "#e0e0e0");
+            Check("浅色 blend 后亮度下降", WebThemePalette.Luminance(light) < 1.0);
+
+            CheckEq("blend 0 保持原色", WebThemePalette.Blend("#123456", 0), "#123456");
+            CheckEq("blend 1 深底变全白", WebThemePalette.Blend("#123456", 1), "#ffffff");
+            CheckEq("blend 1 浅底变全黑", WebThemePalette.Blend("#fefefe", 1), "#000000");
+            CheckEq("blend 非法色原样返回", WebThemePalette.Blend("bad", 0.5), "bad");
+            CheckEq("blend 负数按 0 处理", WebThemePalette.Blend("#123456", -1), "#123456");
+            CheckEq("blend 大于 1 按 1 处理", WebThemePalette.Blend("#123456", 5), "#ffffff");
+        }
+
+        private static void TestBuildFromColorConfig()
+        {
+            var cfg = new ColorConfig
+            {
+                Background = "#202225",
+                TextPrimary = "#EAEAEA",
+                TextGroup = "#B0B0B0",
+                ValueSafe = "#66FF99",
+                ValueWarn = "#FFD666",
+                ValueCrit = "#FF6666"
+            };
+            var p = WebThemePalette.Build(cfg);
+
+            CheckEq("build bg 取主题背景", p.Bg, "#202225");
+            CheckEq("build textMain 取主题主文本", p.TextMain, "#eaeaea");
+            CheckEq("build textSub 取主题组文本", p.TextSub, "#b0b0b0");
+            CheckEq("build accent 取安全色", p.Accent, "#66ff99");
+            CheckEq("build warn 取警告色", p.Warn, "#ffd666");
+            CheckEq("build crit 取危险色", p.Crit, "#ff6666");
+            Check("build 卡片比背景更亮", WebThemePalette.Luminance(p.Card) > WebThemePalette.Luminance(p.Bg));
+            Check("build 边框比卡片更亮", WebThemePalette.Luminance(p.Border) > WebThemePalette.Luminance(p.Card));
+            Check("build 深底不判浅色", !p.IsLight);
+
+            var lightCfg = new ColorConfig { Background = "#F5F5F5" };
+            var lp = WebThemePalette.Build(lightCfg);
+            Check("build 浅底判为浅色", lp.IsLight);
+            Check("build 浅底卡片比背景暗", WebThemePalette.Luminance(lp.Card) < WebThemePalette.Luminance(lp.Bg));
+            Check("build 浅底边框比卡片暗", WebThemePalette.Luminance(lp.Border) < WebThemePalette.Luminance(lp.Card));
+        }
+
+        private static void TestBuildFromTheme()
+        {
+            var theme = new Theme();
+            theme.Color.Background = "#101010";
+            theme.Color.ValueSafe = "#00FF00";
+            var p = WebThemePalette.Build(theme);
+            CheckEq("build(theme) 取背景", p.Bg, "#101010");
+            CheckEq("build(theme) 取安全色", p.Accent, "#00ff00");
+
+            var def = WebThemePalette.Build(new Theme());
+            CheckEq("build(theme) 默认背景", def.Bg, "#202225");
+            Check("build(theme) 默认主题仍能判深浅", !def.IsLight);
+        }
+
+        private static void TestBuildNull()
+        {
+            var p = WebThemePalette.Build((ColorConfig?)null);
+            CheckEq("build(null cfg) bg 回落默认", p.Bg, "#09090b");
+            CheckEq("build(null cfg) card 回落默认", p.Card, "#141417");
+            CheckEq("build(null cfg) border 回落默认", p.Border, "#27272a");
+            CheckEq("build(null cfg) accent 回落默认", p.Accent, "#10b981");
+            Check("build(null cfg) 判为非浅色", !p.IsLight);
+
+            var t = WebThemePalette.Build((Theme?)null);
+            CheckEq("build(null theme) bg 回落默认", t.Bg, "#09090b");
+        }
+
+        private static void TestInvalidColors()
+        {
+            var cfg = new ColorConfig
+            {
+                Background = "not-a-color",
+                TextPrimary = "",
+                ValueSafe = "#GGGGGG"
+            };
+            var p = WebThemePalette.Build(cfg);
+            CheckEq("非法 bg 回落网页默认", p.Bg, "#09090b");
+            CheckEq("空 textMain 回落默认", p.TextMain, "#f4f4f5");
+            CheckEq("非法 accent 回落默认", p.Accent, "#10b981");
+            // 卡片与边框是按「已解析的 bg」推导出来的，不是固定默认值：
+            // bg 回落到 #09090b 后，Card = Blend(bg, 0.12) 得到 #272728。
+            CheckEq("非法 bg 时卡片按回落背景推导", p.Card, "#272728");
+            // Border = Blend(bg, 0.28)：9 + (255-9)*0.28 = 77.88 → 0x4e
+            CheckEq("非法 bg 时边框按回落背景推导", p.Border, "#4e4e4f");
+            Check("非法颜色绝不透传坏值", !p.Bg.Contains("not"));
+        }
+
+        private static void TestToCssVars()
+        {
+            var p = new WebThemePalette.Palette();
+            var vars = WebThemePalette.ToCssVars(p);
+            Check("css 变量数量为 8", vars.Count == 8);
+
+            var names = vars.Select(kv => kv.Key).ToArray();
+            var expect = new[] { "--bg", "--card", "--border", "--text-main", "--text-sub", "--c-0", "--c-1", "--c-2" };
+            Check("css 变量顺序固定", names.SequenceEqual(expect));
+            CheckEq("css --bg 绑定 Bg", vars[0].Value, p.Bg);
+            CheckEq("css --c-0 绑定 Accent", vars[5].Value, p.Accent);
+            CheckEq("css --c-1 绑定 Warn", vars[6].Value, p.Warn);
+            CheckEq("css --c-2 绑定 Crit", vars[7].Value, p.Crit);
+
+            var custom = new WebThemePalette.Palette
+            {
+                Bg = "#111111", Card = "#222222", Border = "#333333",
+                TextMain = "#eeeeee", TextSub = "#999999",
+                Accent = "#00ff00", Warn = "#ffff00", Crit = "#ff0000"
+            };
+            var cv = WebThemePalette.ToCssVars(custom);
+            CheckEq("css 自定义 bg", cv[0].Value, "#111111");
+            CheckEq("css 自定义 crit", cv[7].Value, "#ff0000");
+
+            var nullVars = WebThemePalette.ToCssVars(null!);
+            Check("css 传 null 仍返回 8 项默认", nullVars.Count == 8 && nullVars[0].Value == "#09090b");
+        }
+    }
+}

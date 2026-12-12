@@ -18,9 +18,27 @@ namespace LiteMonitor
         private GradientStop[] _stops = CpuCoreGradient.Parse(CpuCoreGradient.DefaultStops);
         private bool _enabled = true;
 
-        // 示例柱子的负载：一条高低起伏的曲线，便于看出渐变随负载升高的变化
-        private static readonly float[] SampleLoads =
-            { 6f, 14f, 22f, 31f, 19f, 38f, 47f, 55f, 43f, 62f, 71f, 60f, 79f, 88f, 96f, 100f, 84f, 65f, 46f, 25f };
+        // 示例柱的数量跟随本机 CPU 核心数（任务栏上的条带是多少核就画多少根），
+        // 负载则从低到高等距排列，一眼就能看出「越往右负载越高、颜色越往色带顶端走」。
+        private static readonly float[] SampleLoads = BuildSampleLoads(Environment.ProcessorCount);
+
+        /// <summary>
+        /// 生成 <paramref name="cores"/> 根示例柱的负载：从 <see cref="MinLoad"/> 等距升到 100%。
+        /// 核心数异常（0、超大）时夹到 [4, 64]，避免预览被压成看不见的针或者撑爆宽度。
+        /// </summary>
+        private static float[] BuildSampleLoads(int cores)
+        {
+            int count = cores <= 0 ? 8 : Math.Min(64, Math.Max(4, cores));
+            var loads = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                // 只有一根时直接给满值，否则从 MinLoad 线性升到 100
+                loads[i] = count == 1 ? 100f : MinLoad + (100f - MinLoad) * i / (count - 1);
+            }
+            return loads;
+        }
+
+        private const float MinLoad = 8f;
 
         public CpuCoreGradientPreview()
         {
@@ -92,9 +110,15 @@ namespace LiteMonitor
             if (samplesW < UIUtils.S(40)) return;
 
             int count = SampleLoads.Length;
+            // 核心多时柱子和间距一起收窄，保证整排始终落在预览区宽度内
             int sampleGap = UIUtils.S(2);
             int sampleW = Math.Min(UIUtils.S(12), (samplesW - (count - 1) * sampleGap) / count);
-            if (sampleW < 2) sampleW = 2;
+            if (sampleW < 2)
+            {
+                sampleGap = Math.Max(0, UIUtils.S(2) / Math.Max(1, count / 8));
+                sampleW = Math.Min(UIUtils.S(12), (samplesW - (count - 1) * sampleGap) / count);
+            }
+            if (sampleW < 1) sampleW = 1;
             int usedW = count * sampleW + (count - 1) * sampleGap;
             // 左对齐，模拟任务栏里条带紧跟在文字后面的位置
             int samplesStart = samplesX;

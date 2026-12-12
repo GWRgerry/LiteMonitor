@@ -220,7 +220,9 @@ namespace LiteMonitor.src.WebServer
 
         /// <summary>
         /// /api/webui：GET 读取当前配置；POST 校验、规整并保存。
-        /// 有密码时必须带 pwd；未设密码时 POST 只允许本机回环地址，避免局域网设备改配置。
+        /// 有密码时必须带 pwd；未设密码时 POST 只允许本机回环地址，
+        /// 除非用户打开了「允许局域网修改网页外观」（Settings.WebUiAllowRemoteEdit，默认关闭）。
+        /// GET 分支不受该开关影响，仍只受密码约束。
         /// </summary>
         private void HandleWebUiRequest(NetworkStream stream, string request, string requestLine, byte[] rawBuffer, int rawCount, int headerEnd, TcpClient client)
         {
@@ -246,7 +248,10 @@ namespace LiteMonitor.src.WebServer
                     return;
                 }
             }
-            else if (!IsLoopbackClient(client))
+            // 未设密码时的保存权限：本机回环地址照旧放行；
+            // 非本机来源只在用户显式打开 WebUiAllowRemoteEdit 后才允许保存外观（默认关闭）。
+            // 设了密码的分支仍只看密码，本开关不参与。
+            else if (!IsLoopbackClient(client) && !cfg.WebUiAllowRemoteEdit)
             {
                 SendJson(stream, 403, new { ok = false, error = "loopback_only" });
                 return;

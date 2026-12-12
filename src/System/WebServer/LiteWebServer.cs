@@ -159,6 +159,26 @@ namespace LiteMonitor.src.WebServer
             writer.WriteString("ip", localIp);
             writer.WriteNumber("port", _currentRunningPort);
             writer.WriteString("uptime", (DateTime.Now - Process.GetCurrentProcess().StartTime).ToString(@"hh\:mm\:ss"));
+
+            // 桌面端当前主题的调色板：网页勾了「跟随主程序主题」时用它覆盖 CSS 变量。
+            // 只在需要时下发，未开启时不增加任何体积；颜色串全部经 WebThemePalette 正规化成 #rrggbb。
+            WebUiConfig? uiCfg = _cfg.WebUi;
+            if (uiCfg != null && (uiCfg.FollowDesktopTheme
+                || string.Equals(uiCfg.Theme, "auto", StringComparison.OrdinalIgnoreCase)))
+            {
+                var palette = WebThemePalette.Build(ThemeManager.Current);
+                writer.WriteStartObject("theme");
+                writer.WriteString("bg", palette.Bg);
+                writer.WriteString("card", palette.Card);
+                writer.WriteString("border", palette.Border);
+                writer.WriteString("textMain", palette.TextMain);
+                writer.WriteString("textSub", palette.TextSub);
+                writer.WriteString("accent", palette.Accent);
+                writer.WriteString("warn", palette.Warn);
+                writer.WriteString("crit", palette.Crit);
+                writer.WriteBoolean("light", palette.IsLight);
+                writer.WriteEndObject();
+            }
             writer.WriteEndObject();
 
             // "cpuCores"：每核心 CPU 占用条带数据（K = 核心数）。
@@ -333,6 +353,13 @@ namespace LiteMonitor.src.WebServer
                 // hasBar=false 时前端不创建进度条元素；保留 pct 字段兼容旧模板
                 writer.WriteBoolean("bar", hasBar);
                 writer.WriteNumber("sts", status);
+                // 该项实际生效的自定义三色（hex）。空串 = 前端用现有 CSS 变量（--c-0/1/2）。
+                // 三项都由服务端的 MetricUtils.ResolveColor 决定，与桌面端同源，
+                // 保证「主面板 / 任务栏 / 网页端」三端配色一致；字符串很短，逐项重复输出可接受。
+                var (colNormal, colWarn, colCrit) = MetricUtils.ResolveColor(item.Key);
+                writer.WriteString("cn", colNormal);
+                writer.WriteString("cw", colWarn);
+                writer.WriteString("cc", colCrit);
                 writer.WriteBoolean("primary", isPrimary);
                 writer.WriteEndObject();
             }

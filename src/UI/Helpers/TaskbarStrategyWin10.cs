@@ -75,6 +75,24 @@ namespace LiteMonitor.src.UI.Helpers
             }
         }
 
+        /// <summary>
+        /// 挤占模式的 Z 序守卫：把面板插到 ReBarWindow32 内兄弟窗口的最上面。
+        ///
+        /// 这里不能传 HWND_TOPMOST：面板是 WS_CHILD 子窗口，置顶层概念对它无效，
+        /// 它的显示顺序完全由父窗口 ReBar 的兄弟顺序决定（任务列表 / 工具栏重排后
+        /// 面板会被兄弟盖住，就是「消失一下」的成因）。所以用 HWND_TOP 重排兄弟顺序。
+        /// 带 SWP_NOMOVE|SWP_NOSIZE 保持挤占算出来的位置不变。
+        /// </summary>
+        public bool EnsureOnTop()
+        {
+            if (!IsWindow(_form.Handle)) return false;
+            if (!IsReady) return false;
+
+            SetWindowPos(_form.Handle, HWND_TOP, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            return true;
+        }
+
         public void Restore()
         {
             if (IsReady)

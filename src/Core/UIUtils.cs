@@ -150,6 +150,33 @@ namespace LiteMonitor.src.Core
             return ThemeManager.ParseColor(t.Color.ValueSafe);
         }
 
+        /// <summary>
+        /// 带单项自定义色的重载：三个参数是该监控项在设置页里配的 hex 色串，
+        /// 传 null/空串表示「用主题色」。这样调用点不必自己写 if 分支，
+        /// 三项可以任意混搭（例如只改「严重」色，正常/警告仍跟主题）。
+        ///
+        /// 注意 Bar 系列（isValueText=false）依然优先用主题的 BarHigh/BarMid，
+        /// 只有用户显式配了颜色时才覆盖 —— 进度条与数值文字共用一个状态，
+        /// 但配色语义不同，不共用同一套自定义色会造成同一个状态两种颜色。
+        /// </summary>
+        public static Color GetStateColor(int state, Theme t, bool isValueText,
+                                          string normal, string warn, string crit)
+        {
+            string custom = state == MetricUtils.STATE_CRIT ? crit
+                          : state == MetricUtils.STATE_WARN ? warn
+                          : normal;
+
+            if (!string.IsNullOrWhiteSpace(custom))
+            {
+                var c = ThemeManager.ParseColor(custom);
+                // 解析失败会得到 Transparent，那种情况下宁可回落到主题色，不要画出「看不见的字」
+                if (c != Color.Transparent) return c;
+            }
+
+            return GetStateColor(state, t, isValueText);
+        }
+
+
         // ============================================================
         // 4.5 Numeric Text Formatting
         // ============================================================
@@ -227,8 +254,10 @@ namespace LiteMonitor.src.Core
             int w = (int)(item.BarRect.Width * percent);
             if (w < 1 && percent > 0) w = 1; // 绝对防御：只要有百分比，至少画1像素
 
-            // Color
-            Color barColor = GetStateColor(item.CachedColorState, t, false);
+            // Color：进度条同样吃该项的自定义三色（空串回落主题的 BarHigh/BarMid）。
+            // 与数值文字共用同一份自定义色，避免同一个状态出现「文字金、条红」的割裂感。
+            var (cN, cW, cC) = MetricUtils.ResolveColor(item.Key);
+            Color barColor = GetStateColor(item.CachedColorState, t, false, cN, cW, cC);
 
             if (w > 0)
             {

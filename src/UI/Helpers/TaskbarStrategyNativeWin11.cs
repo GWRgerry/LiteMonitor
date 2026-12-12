@@ -56,6 +56,26 @@ namespace LiteMonitor.src.UI.Helpers
                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
 
+        /// <summary>
+        /// 浮层模式的 Z 序守卫：把自己重新插到置顶层最上面。
+        ///
+        /// 为什么需要它：任务栏本身、开始菜单、以及任何后进入置顶层的窗口都会排在面板之上，
+        /// 而面板没有任何机制在事后把自己抬回来——焦点切到任务栏时「消失一下」、
+        /// 开始菜单展开时「完全不显示」都是这个机制（实测：对已置顶的窗口再次
+        /// SetWindowPos(HWND_TOPMOST) 会把它重新插到置顶层最上面，不是空操作）。
+        ///
+        /// 只用 SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER：
+        /// 不移动、不改变尺寸、不激活、不改 owner 的 Z 序，因此不会抢焦点也不会闪烁。
+        /// </summary>
+        public bool EnsureOnTop()
+        {
+            if (!IsWindow(_form.Handle)) return false;
+
+            SetWindowPos(_form.Handle, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            return true;
+        }
+
         public void Restore()
         {
             // 没有修改系统窗口，无需恢复。

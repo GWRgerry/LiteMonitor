@@ -161,6 +161,49 @@ namespace LiteMonitor.src.WebServer
  .d-cores > i { flex: 1 1 0; min-width: 1px; height: 0; border-radius: 1px; transition: height var(--t-bar, 0.4s); }
         .d-bar-fill { height: 100%; width: 0%; border-radius: 3px; transition: width var(--t-bar, 0.4s); background: var(--item-color, var(--c-0)); }
 
+        /* === 曲线图卡片（#626 风格）：左侧历史折线 + 右侧指标行 === */
+        /* 只在 cardStyle=chart 时启用；classic 布局完全不受影响。 */
+        .layout-chart { display: flex; gap: 18px; align-items: stretch; }
+        .chart-box {
+            position: relative; flex: 0 0 42%; min-width: 0;
+            /* 卡片被指标行撑高时，曲线框最多到 260px，否则左侧会拖出一条空框 */
+            min-height: 150px; max-height: 260px;
+            border: 1px solid var(--border); border-radius: 10px;
+            background: color-mix(in srgb, var(--card) 60%, transparent);
+            padding: 8px 8px 22px; overflow: hidden;
+        }
+        /* 细网格：两条渐变模拟，避免为网格额外建 DOM */
+        .chart-grid {
+            position: absolute; inset: 0; pointer-events: none; opacity: .5;
+            background-image:
+                repeating-linear-gradient(to right, rgba(127,127,127,.16) 0 1px, transparent 1px 100%),
+                repeating-linear-gradient(to bottom, rgba(127,127,127,.16) 0 1px, transparent 1px 100%);
+            background-size: calc(100% / 6) calc(100% / 4);
+        }
+        .chart-svg { position: relative; width: 100%; height: 100%; display: block; overflow: visible; }
+        .chart-line {
+            fill: none; stroke: var(--c-0); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round;
+            filter: drop-shadow(0 0 3px var(--item-color, var(--c-0)));
+        }
+        .chart-line.is-1 { stroke: var(--c-1); }
+        .chart-line.is-2 { stroke: var(--c-2); }
+        .chart-fill { fill: var(--c-0); opacity: .10; stroke: none; }
+        .chart-cap {
+            position: absolute; left: 0; right: 0; bottom: 6px; text-align: center;
+            font-size: .72rem; color: var(--text-sub); letter-spacing: .5px;
+        }
+        .layout-chart .detail-list { flex: 1; min-width: 0; gap: 12px; justify-content: center; }
+        /* 曲线图样式下指标行是「标签 + 细下划线 + 数值」 */
+        .layout-chart .d-row { gap: 3px; }
+        .layout-chart .d-info { align-items: baseline; gap: 10px; min-width: 0; }
+        /* 标签必须「不换行 + 不被压缩」：右侧大号数值曾经把标签挤成一字一行（已提交内存 → 已/提/交/内/存） */
+        .layout-chart .d-lbl { font-size: .85rem; letter-spacing: .5px; flex: 0 0 auto; white-space: nowrap; }
+        .layout-chart .d-val-box { font-size: 1.4rem; font-weight: 800; min-width: 0; }
+        .layout-chart .d-unit { font-size: .8rem; }
+        .layout-chart .d-bar-bg { height: 2px; background: var(--border); border-radius: 0; }
+        .layout-chart .d-bar-fill { border-radius: 0; }
+        body[data-density='compact'] .chart-box { padding: 4px 4px 18px; }
+
         /* --- Layout Big (Net/Disk) --- */
         .layout-big { display: flex; text-align: center; align-items: center; height: 100%; }
         .big-item { flex: 1; display: flex; flex-direction: column; gap: 5px; position: relative; }
@@ -291,12 +334,40 @@ namespace LiteMonitor.src.WebServer
         .panel-foot .btn { flex: 1; }
         .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text-main); border-radius: 6px; padding: 9px 14px; cursor: pointer; }
         #ui-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--c-0); color: #000; padding: 8px 16px; border-radius: 8px; font-weight: 700; display: none; z-index: 1100; max-width: 80vw; }
+        /* 浅色主题下减弱发光，避免曲线糊成一片 */
+        body.theme-light .chart-line { filter: none; }
+        body.theme-light .card::before { box-shadow: none; }
+
         body[data-density='compact'] .card { padding: 14px; }
         body[data-density='compact'] .d-row { margin: 2px 0; }
         body[data-density='compact'] .dash-item { padding: 6px 8px; }
         body.hide-group-title .card-head { display: none; }
         @media (max-width: 768px) {
             .dashboard { grid-template-columns: 1fr !important; }
+            /* 窄屏（手机竖屏）卡片本来就是单列，曲线框固定占 38%，数值字号略降 */
+            .layout-chart { gap: 12px; }
+            .chart-box { flex: 0 0 38%; min-height: 110px; max-height: 170px; }
+            .layout-chart .d-lbl { font-size: .78rem; }
+            .layout-chart .d-val-box { font-size: 1.15rem; }
+            .layout-chart .d-unit { font-size: .72rem; }
+        }
+        /* 横屏手机：宽而矮。用 max-height 判定，844x390 这类宽度超过 768 的设备也能命中 */
+        @media (orientation: landscape) and (max-height: 520px) {
+            .dashboard { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)) !important; }
+            .layout-chart { gap: 10px; }
+            .chart-box { flex: 0 0 34%; min-height: 84px; max-height: 120px; }
+            .layout-chart .detail-list { gap: 6px; }
+            .layout-chart .d-val-box { font-size: 1.05rem; }
+            .layout-chart .d-unit { font-size: .72rem; }
+        }
+        /* 手机竖屏（<=600px）：左右并排时「已提交内存 17.8 / 67.8 GB」这类长数值会被卡片右边缘裁掉，
+           改成上下堆叠——曲线框占满宽度在上，指标行在下，数值再长也只会换行不会被切。 */
+        @media (max-width: 600px) {
+            .layout-chart { flex-direction: column; gap: 10px; }
+            .chart-box { flex: 0 0 auto; width: 100%; height: 112px; min-height: 112px; max-height: 112px; }
+            .layout-chart .detail-list { gap: 8px; }
+            .layout-chart .d-val-box { font-size: 1.1rem; overflow-wrap: anywhere; }
+            .layout-chart .d-unit { font-size: .74rem; }
         }
     </style>
 </head>
@@ -331,7 +402,9 @@ namespace LiteMonitor.src.WebServer
             <div class='panel-head'><h3>自定义 / Customize</h3><button class='panel-close' onclick='closeCustomize()'>×</button></div>
             <div class='panel-body'>
                 <h4>外观 / Appearance</h4>
-                <div class='p-row'><label>主题 / Theme</label><select id='ui-theme'><option value='dark'>深色 / Dark</option><option value='light'>浅色 / Light</option></select></div>
+                <div class='p-row'><label>主题 / Theme</label><select id='ui-theme'><option value='dark'>深色 / Dark</option><option value='light'>浅色 / Light</option><option value='auto'>跟随主程序 / Follow desktop</option></select></div>
+                <div class='p-row'><label>卡片样式 / Card style</label><select id='ui-card-style'><option value='classic'>圆环 + 数值行 / Classic</option><option value='chart'>历史曲线 + 指标行 / Chart</option></select></div>
+                <div class='p-row'><label>跟随主程序配色 / Follow desktop colors</label><input type='checkbox' id='ui-follow-theme'></div>
                 <div class='p-row'><label>强调色 / Accent</label><input type='color' id='ui-accent'></div>
                 <div class='p-row'><label>背景 / Background</label><input type='color' id='ui-bg'></div>
                 <div class='p-row'><label>卡片 / Card</label><input type='color' id='ui-card'></div>
@@ -386,6 +459,7 @@ namespace LiteMonitor.src.WebServer
             theme: 'dark', accent: '#10b981', bg: '#09090b', card: '#141417',
             border: '#27272a', textMain: '#f4f4f5', textSub: '#71717a',
             radius: 16, density: 'normal', columns: 0, fontScale: 100,
+            cardStyle: 'classic', followDesktopTheme: false,
             showGroupTitle: true, hiddenItems: [], itemOrder: [], customCss: '', customHtml: ''
         };
         const LIGHT_PRESET = {
@@ -397,9 +471,32 @@ namespace LiteMonitor.src.WebServer
         let uiDraft = null;
         let customHtmlLoaded = false;
 
+        // 桌面端主题调色板（服务端在 sys.theme 下发，只在开了「跟随主程序」/ 主题=auto 时才有）
+        let desktopTheme = null;
+        let themeSig = '';
+
         function applyWebUi(cfg) {
             cfg = Object.assign({}, UI_DEFAULTS, cfg || {});
             const root = document.documentElement;
+
+            // 跟随主程序配色：用它覆盖用户没动过的颜色。
+            // 判定「没动过」= 与内置默认值相同；用户自己挑过的颜色优先级更高，不会被主题覆盖。
+            const follow = !!cfg.followDesktopTheme || cfg.theme === 'auto';
+            if (follow && desktopTheme) {
+                const pick = (userValue, themeValue, dflt) =>
+                    (userValue && userValue.toLowerCase() !== dflt.toLowerCase()) ? userValue : themeValue;
+                cfg.bg = pick(cfg.bg, desktopTheme.bg, UI_DEFAULTS.bg);
+                cfg.card = pick(cfg.card, desktopTheme.card, UI_DEFAULTS.card);
+                cfg.border = pick(cfg.border, desktopTheme.border, UI_DEFAULTS.border);
+                cfg.textMain = pick(cfg.textMain, desktopTheme.textMain, UI_DEFAULTS.textMain);
+                cfg.textSub = pick(cfg.textSub, desktopTheme.textSub, UI_DEFAULTS.textSub);
+                cfg.accent = pick(cfg.accent, desktopTheme.accent, UI_DEFAULTS.accent);
+            }
+            // desktopTheme 在首帧到达前是 null（applyWebUi 在 connect() 之前就会先跑一次），
+            // 这里必须判空，否则整段脚本在初始化阶段抛 TypeError，后续 connect() 根本不会执行。
+            document.body.classList.toggle('theme-light', follow && !!(desktopTheme && desktopTheme.light));
+            document.body.dataset.cardStyle = cfg.cardStyle === 'chart' ? 'chart' : 'classic';
+
             root.style.setProperty('--bg', cfg.bg);
             root.style.setProperty('--card', cfg.card);
             root.style.setProperty('--border', cfg.border);
@@ -479,7 +576,9 @@ namespace LiteMonitor.src.WebServer
 
         function fillCustomForm() {
             const d = uiDraft;
-            document.getElementById('ui-theme').value = d.theme === 'light' ? 'light' : 'dark';
+            document.getElementById('ui-theme').value = d.theme === 'light' ? 'light' : (d.theme === 'auto' ? 'auto' : 'dark');
+            document.getElementById('ui-card-style').value = d.cardStyle === 'chart' ? 'chart' : 'classic';
+            document.getElementById('ui-follow-theme').checked = !!d.followDesktopTheme;
             document.getElementById('ui-accent').value = d.accent;
             document.getElementById('ui-bg').value = d.bg;
             document.getElementById('ui-card').value = d.card;
@@ -561,6 +660,8 @@ namespace LiteMonitor.src.WebServer
         function collectCustomize() {
             return Object.assign({}, uiDraft, {
                 theme: document.getElementById('ui-theme').value,
+                cardStyle: document.getElementById('ui-card-style').value,
+                followDesktopTheme: document.getElementById('ui-follow-theme').checked,
                 accent: document.getElementById('ui-accent').value,
                 bg: document.getElementById('ui-bg').value,
                 card: document.getElementById('ui-card').value,
@@ -720,6 +821,15 @@ namespace LiteMonitor.src.WebServer
                     if (d.sys) {
                         document.getElementById('sys-ip').innerText = `${d.sys.ip}:${d.sys.port}`;
                         document.getElementById('sys-uptime').innerText = d.sys.uptime;
+                        // 桌面端主题变了才重新上色，避免每帧重设 CSS 变量
+                        if (d.sys.theme) {
+                            const sig = JSON.stringify(d.sys.theme);
+                            if (sig !== themeSig) {
+                                themeSig = sig;
+                                desktopTheme = d.sys.theme;
+                                applyWebUi(webui);
+                            }
+                        }
                     }
                     if (d.items) render(d.items, d.cpuCores);
                 } catch(e) { console.error(e); }
@@ -825,6 +935,94 @@ namespace LiteMonitor.src.WebServer
             }
         }
 
+        // ★★★ 单项自定义三色 ★★★
+        // 服务端为每个监控项下发了 cn/cw/cc（正常/警告/严重，hex），空串表示用 CSS 变量 --c-0/1/2。
+        // 取值只依赖服务端算好的 sts，前端不重复判断阈值 —— 否则三端会出现两套规则。
+        function pickItemColor(item) {
+            if (!item || typeof item.sts !== 'number' || item.sts < 0) return '';
+            if (item.sts === 2) return item.cc || '';
+            if (item.sts === 1) return item.cw || '';
+            return item.cn || '';
+        }
+
+        // cssVar=true：元素用 var(--item-color) 取色（.is-N 类定义），设自定义属性即可覆盖；
+        // cssVar=false：元素直接写死 color（DASH 的 .dash-val.is-N），只能设内联 color。
+        function applyItemColor(el, item, directColor) {
+            if (!el) return;
+            const c = pickItemColor(item);
+            if (directColor) {
+                el.style.color = c || '';
+            } else if (c) {
+                el.style.setProperty('--item-color', c);
+            } else {
+                el.style.removeProperty('--item-color');
+            }
+        }
+
+        // ===== 历史曲线（#626 卡片样式）=====
+        // 只在 chart 样式下用：随每次推送往每个核心指标追加一个点，按固定长度滑动。
+        // 关键：曲线只画「负载/使用率」这一条核心指标，其余指标仍在右侧列成行，与 #626 一致。
+        const CHART_POINTS = 40;
+        const chartHistory = {};   // key -> number[]
+
+        function pushChartPoint(key, value) {
+            if (!key || typeof value !== 'number' || !isFinite(value)) return;
+            let arr = chartHistory[key];
+            if (!arr) { arr = chartHistory[key] = []; }
+            arr.push(value);
+            if (arr.length > CHART_POINTS) arr.splice(0, arr.length - CHART_POINTS);
+        }
+
+        // 把 0..100 的数值序列画成折线 + 渐变填充；宽高用 viewBox 归一化，跟随容器尺寸。
+        const CHART_W = 100, CHART_H = 40;
+        function buildChartSvg(values, sts) {
+            const arr = (values && values.length) ? values : [];
+            // 注意：整页在 C# 逐字字符串里，这里只能用单引号，双引号会把外层字符串截断
+            if (arr.length < 2) {
+                // 点数不够时画一条平线占位，避免卡片高度跳动
+                return '<svg class=\'chart-svg\' viewBox=\'0 0 ' + CHART_W + ' ' + CHART_H + '\' preserveAspectRatio=\'none\'>' +
+                    '<line x1=\'0\' y1=\'' + (CHART_H - 2) + '\' x2=\'' + CHART_W + '\' y2=\'' + (CHART_H - 2) +
+                    '\' stroke=\'currentColor\' stroke-opacity=\'.25\' stroke-width=\'1\' vector-effect=\'non-scaling-stroke\'/></svg>';
+            }
+            const stepX = CHART_W / (arr.length - 1);
+            let pts = '';
+            for (let i = 0; i < arr.length; i++) {
+                const v = Math.min(Math.max(arr[i], 0), 100);
+                const y = CHART_H - (v / 100) * (CHART_H - 2) - 1;
+                pts += (i ? ' ' : '') + (i * stepX).toFixed(2) + ',' + y.toFixed(2);
+            }
+            const fill = '0,' + CHART_H + ' ' + pts + ' ' + CHART_W + ',' + CHART_H;
+            const cls = sts === 2 ? 'chart-line is-2' : (sts === 1 ? 'chart-line is-1' : 'chart-line');
+            return '<svg class=\'chart-svg\' viewBox=\'0 0 ' + CHART_W + ' ' + CHART_H + '\' preserveAspectRatio=\'none\'>' +
+                '<polygon class=\'chart-fill\' points=\'' + fill + '\'/>' +
+                '<polyline class=\'' + cls + '\' points=\'' + pts + '\' vector-effect=\'non-scaling-stroke\'/></svg>';
+        }
+
+        // 曲线图卡片骨架：左侧图表 + 右侧指标列
+        function buildChartLayout(gid, grp) {
+            return '<div class=\'layout-chart\'>' +
+                '<div class=\'chart-box\' id=\'cb-' + gid + '\'>' +
+                    '<div class=\'chart-grid\'></div>' +
+                    '<div class=\'chart-plot\' id=\'cp-' + gid + '\' style=\'position:absolute;inset:8px 8px 22px;\'>' +
+                        buildChartSvg([], 0) +
+                    '</div>' +
+                    '<div class=\'chart-cap\' id=\'cc-' + gid + '\'>' + (grp.core ? grp.core.n : '') + '</div>' +
+                '</div>' +
+                '<div class=\'detail-list\' id=\'list-' + gid + '\'></div>' +
+            '</div>';
+        }
+
+        function updateChart(gid, core) {
+            const plot = document.getElementById('cp-' + gid);
+            if (!plot || !core) return;
+            pushChartPoint(core.k, core.pct);
+            const vals = chartHistory[core.k] || [];
+            const svg = buildChartSvg(vals, core.sts);
+            if (plot._last !== svg) { plot.innerHTML = svg; plot._last = svg; }
+            const cap = document.getElementById('cc-' + gid);
+            if (cap && cap.innerText !== core.n) cap.innerText = core.n;
+        }
+
         function render(items, coreData) {
             lastItems = items;
             items = uiFilter(items);
@@ -878,6 +1076,9 @@ namespace LiteMonitor.src.WebServer
                         content = `<div class='layout-dash' id='dash-${gid}'></div>`;
                     } else if (isBig) {
                         content = `<div class='layout-big' id='big-${gid}'></div>`;
+                    } else if (webui.cardStyle === 'chart') {
+                        // 曲线图样式：左侧历史折线 + 右侧指标行（#626）
+                        content = buildChartLayout(gid, grp);
                     } else {
                         // [Fix] 无论当前是否有核心数据，Standard 布局都强制渲染圆环容器
                         // 这样即使数据晚到，DOM 结构也是完整的，后续 update 时能找到元素
@@ -910,7 +1111,8 @@ namespace LiteMonitor.src.WebServer
                         cont: isDash ? div.querySelector(`#dash-${gid}`) : (isBig ? div.querySelector(`#big-${gid}`) : div.querySelector(`#list-${gid}`)),
                         rows: {},
                         // [Fix] 始终绑定 DOM 引用，防止后续数据到达时找不到元素
-                        core: isDash || isBig ? null : { 
+                        // 曲线图样式没有圆环 DOM，这里必须为 null，否则后续更新会访问不存在的元素而报错
+                        core: (isDash || isBig || webui.cardStyle === 'chart') ? null : { 
                             wrap: div.querySelector(`#rw-${gid}`),
                             p: div.querySelector(`#rp-${gid}`), 
                             v: div.querySelector(`#rv-${gid}`), 
@@ -955,6 +1157,8 @@ namespace LiteMonitor.src.WebServer
                         r.v.classList.remove('is-0', 'is-1', 'is-2');
                         // 添加新的状态类 (如果 sts >= 0)
                         if (item.sts >= 0) r.v.classList.add(`is-${item.sts}`);
+                        // 自定义色直接内联（.dash-val.is-N 用的是 color: var(--c-N)，不走 --item-color）
+                        applyItemColor(r.v, item, true);
 
                      });
                 } else if (isBig) {
@@ -977,15 +1181,22 @@ namespace LiteMonitor.src.WebServer
                             r = cObj.rows[item.k];
                         }
                         r.el.className = `big-item is-${item.sts}`;
+                        applyItemColor(r.el, item, false);
                         if (r.v.innerText !== item.v) r.v.innerText = item.v;
                         if (r.u.innerText !== item.u) r.u.innerText = item.u;
                     });
                 } else {
+                    // 曲线图样式：核心指标画成左侧历史折线，右侧仍列出其余指标
+                    if (grp.core && webui.cardStyle === 'chart') {
+                        updateChart(gid, grp.core);
+                    }
+
                     // [Fix] 渲染或更新 Core Ring 数据
                     // 如果之前 core 是隐藏的（因为首次加载时没数据），现在有数据了就显示出来
                     if (grp.core && cObj.core) {
                         cObj.core.wrap.style.opacity = '1'; // 确保显示
                         cObj.core.wrap.className = `ring-wrap is-${grp.core.sts}`;
+                        applyItemColor(cObj.core.wrap, grp.core, false);
                         cObj.core.v.innerText = grp.core.v;
                         cObj.core.u.innerText = grp.core.u;
                         cObj.core.n.innerText = grp.core.n;
@@ -1016,6 +1227,7 @@ namespace LiteMonitor.src.WebServer
                             r = cObj.rows[item.k];
                         }
                         r.el.className = `d-row is-${item.sts}`;
+                        applyItemColor(r.el, item, false);
                         if (r.v.innerText !== item.v) r.v.innerText = item.v;
                         if (r.u.innerText !== item.u) r.u.innerText = item.u;
                         if (r.b) r.b.style.width = Math.min(Math.max(item.pct, 0), 100) + '%';

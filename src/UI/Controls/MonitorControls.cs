@@ -20,8 +20,12 @@ namespace LiteMonitor.src.UI.Controls
         public static readonly int X_COL3 = UIUtils.S(390); 
         public static readonly int X_COL4 = UIUtils.S(510); 
 
-        // [新增] 任务栏「换列」勾选框（放在上下箭头之后，用单字符避免撑宽）
-        public static readonly int X_COL_BREAK = X_COL4 + UIUtils.S(76);
+        // 任务栏「换列」勾选框（放在上下箭头之后）
+        // 位置必须同时满足两点：①不与 ▼ 重叠（▼ 从 X_COL4+S(36) 起、宽 S(24)，右边界 S(60)）；
+        // ②整行右边界不超出内容区。设置页内容区净宽约 620（820 - 侧栏 160 - 内边距 40，
+        // 纵向滚动条还会再吃掉约 17），所以取 S(64) 起步、控件固定 S(20) 见方，
+        // 右边界 S(84)=594，留有余量。原值 S(46) 会压在 ▼ 上（实测 556~598 与 546~570 重叠）。
+        public static readonly int X_COL_BREAK = X_COL4 + UIUtils.S(64);
 
         // 兼容
         public static readonly int X_ID = X_COL1;
@@ -55,21 +59,14 @@ namespace LiteMonitor.src.UI.Controls
 
         private bool _isTaskbarMode = false; // 记录当前模式
 
-        // [新增] 任务栏列表的分组横线状态，由设置页在创建行时传入
-        private bool _isGroupLast = true;      // 本项是否是所在列的最后一项
-        private bool _isHalfEmptyColumn = false; // 本列下排是否被刻意留空
-        private bool _pairingActive = true;      // 本项是否参与分组；未勾选任务栏的项不画任何线
-
         public event EventHandler MoveUp;
         public event EventHandler MoveDown;
-        public event EventHandler? BreakChanged;
-
-        // [新增] 勾选/取消「任务栏」时立即通知设置页重算分组线：
-        // 未勾选的项不参与两两配对、也不画线，线条必须跟着勾选实时变化。
-        public event EventHandler? TaskbarVisibilityChanged;
 
         /// <summary>当前「任务栏」勾选框的实时状态（未保存时也不同步到 Config）。</summary>
         public bool IsTaskbarChecked => _chkTaskbar.Checked;
+
+        /// <summary>「换列」勾选框控件本身，供布局回归断言它的位置与可见性。</summary>
+        public Control BreakCheckControl => _chkBreak;
 
         // ★★★ 修改构造函数：增加 isTaskbarMode 参数 ★★★
         public MonitorItemRow(MonitorItemConfig item, bool isTaskbarMode)
@@ -154,7 +151,6 @@ namespace LiteMonitor.src.UI.Controls
             
             _chkTaskbar = new LiteCheck(item.VisibleInTaskbar, LanguageManager.T("Menu.Taskbar")) 
             { Location = new Point(MonitorLayout.X_COL3, UIUtils.S(10)), Visible = false };
-            _chkTaskbar.Click += (s, e) => TaskbarVisibilityChanged?.Invoke(this, EventArgs.Empty);
 
             // 7. Sort Buttons
             _btnUp = new LiteSortBtn("▲") { Location = new Point(MonitorLayout.X_COL4, UIUtils.S(10)) };
@@ -165,13 +161,19 @@ namespace LiteMonitor.src.UI.Controls
 
             // 8. [新增] 任务栏「换列」开关（仅任务栏模式可见）
             //    勾上表示本项之后另起一列，于是它所在列的另一半留空位。
-            _chkBreak = new LiteCheck(item.TaskbarBreakAfter, "⇥") 
-            { Location = new Point(MonitorLayout.X_COL_BREAK, UIUtils.S(10)), Visible = false };
+            // 只留一个方框：列头已经写着「换列」，再塞 ⇥ 字形会把控件撑到 S(42) 宽、
+            // 在 125% DPI 下贴到行边界外（用户反馈「第三个按钮是什么？看不到」）。
+            _chkBreak = new LiteCheck(item.TaskbarBreakAfter, "") 
+            {
+                Location = new Point(MonitorLayout.X_COL_BREAK, UIUtils.S(10)),
+                AutoSize = false,
+                Size = new Size(UIUtils.S(20), UIUtils.S(20)),
+                Visible = false
+            };
             _tipBreak.SetToolTip(_chkBreak, LanguageManager.T("Menu.TaskbarBreakTip"));
             _chkBreak.Click += (s, e) =>
             {
                 Config.TaskbarBreakAfter = _chkBreak.Checked;
-                BreakChanged?.Invoke(this, EventArgs.Empty);
             };
 
             this.Controls.AddRange(new Control[] { 
@@ -232,49 +234,18 @@ namespace LiteMonitor.src.UI.Controls
             ApplyModeVisibility();
         }
 
-        /// <summary>
-        /// 设置页在创建行时告知它在本列中的位置，用于画双行分组线。
-        /// isGroupLast：本项是所在列（上下两行一组）的最后一项；
-        /// isHalfEmpty：本列下排被「换列」刻意留空，只有上排一项；
-        /// participates：本项是否参与分组。未勾选「任务栏」的项传 false，
-        /// 它既不参与两两配对，也不画任何分隔线（与任务栏实际列序一致）。
-        /// </summary>
-        public void SetPairing(bool isGroupLast, bool isHalfEmpty, bool participates = true)
-        {
-            _isGroupLast = isGroupLast;
-            _isHalfEmptyColumn = isHalfEmpty;
-            _pairingActive = participates;
-            this.Invalidate();
-        }
-
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
 
+            // 主面板列表保留行底细线做视觉分隔；
+            // 任务栏列表不再画任何分隔线：双行分组由「换列」勾选框直接表达，
+            // 横线（组内细线 + 组边界粗线）实测对用户没有帮助，反而让列表显得杂乱。
             if (!_isTaskbarMode)
             {
                 using (var p = new Pen(UIColors.Border))
                     e.Graphics.DrawLine(p, MonitorLayout.X_COL1, Height - 1, Width - UIUtils.S(20), Height - 1);
-                return;
             }
-
-            // 未勾选「任务栏」的项不参与分组，不画任何线
-            if (!_pairingActive) return;
-
-            int left = MonitorLayout.X_COL1;
-            int right = Width - UIUtils.S(20);
-
-            if (_isGroupLast)
-            {
-                // 组与组之间画一条明显的深色粗线，让「两行一组」的分组边界看得见
-                using (var groupPen = new Pen(UIColors.TextSub) { Width = Math.Max(1, UIUtils.S(1)) })
-                    e.Graphics.DrawLine(groupPen, left, Height - 1, right, Height - 1);
-                return;
-            }
-
-            // 组内的上下两项之间只画一条淡色细线
-            using (var p = new Pen(UIColors.Border))
-                e.Graphics.DrawLine(p, left + UIUtils.S(10), Height - 1, right - UIUtils.S(10), Height - 1);
         }
 
         public void SyncToConfig()

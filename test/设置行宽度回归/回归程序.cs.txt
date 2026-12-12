@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using LiteMonitor;
+using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Controls;
+
+namespace 设置行宽度回归
+{
+    /// <summary>
+    /// 验证设置页「监控项显示」页任务栏模式的行内布局：
+    /// ① 所有可见控件都落在行内（左边界 >= 0、右边界 <= 行宽）；
+    /// ② 「换列」勾选框可见、不与 ▼ 重叠、与行右边界留有间距；
+    /// ③ 上下箭头互不重叠；④ 数值/名称输入框不压到勾选框。
+    /// 缩放必须一次一个进程：MonitorLayout 的列位置是 static readonly，只在首次访问时按
+    /// 当时的 UIUtils.ScaleFactor 计算一次，同一进程里改 ScaleFactor 不会重算列位置。
+    /// </summary>
+    internal static class Program
+    {
+        private static int _pass;
+        private static int _fail;
+
+        // 设置页内容区净宽（逻辑像素）：窗体 820 - 侧栏 160 - 左右内边距各 20 = 620
+        private const int CONTENT_W = 620;
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            float scale = 1.0f;
+            if (args.Length > 0) float.TryParse(args[0], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out scale);
+            if (scale <= 0) scale = 1.0f;
+
+            // 必须在访问 MonitorLayout 之前设置缩放
+            UIUtils.ScaleFactor = scale;
+
+            Probe(scale);
+
+            Console.WriteLine(string.Format("scale={0} PASS={1} FAIL={2}", scale, _pass, _fail));
+            Console.WriteLine(_fail == 0 ? "ALL-OK" : "SOME-FAILED");
+            Environment.Exit(_fail == 0 ? 0 : 1);
+        }
+
+        private static void Probe(float scale)
+        {
+            var item = new MonitorItemConfig { Key = "CPU.Load", VisibleInTaskbar = true };
+            var row = new MonitorItemRow(item, true);
+            int w = UIUtils.S(CONTENT_W);
+            row.Width = w;
+            row.CreateControl();
+            row.PerformLayout();
+
+            var visible = row.Controls.Cast<Control>().Where(c => c.Visible).ToList();
+            foreach (var c in visible)
+            {
+                var b = c.Bounds;
+                Console.WriteLine(string.Format("  {0,-22} L={1,4} R={2,4} W={3,3} H={4,2} text='{5}'",
+                    c.GetType().Name, b.Left, b.Right, b.Width, b.Height, c.Text));
+            }
+
+            // ① 全部控件落在行内
+            foreach (var c in visible)
+            {
+                Check(string.Format("{0} 不越过行左边界", c.GetType().Name), c.Left >= 0);
+                Check(string.Format("{0} 不超出行右边界", c.GetType().Name), c.Right <= w);
+            }
+
+            // ② 换列勾选框
+            var breakChk = row.BreakCheckControl;
+            Check("换列勾选框可见", breakChk != null && breakChk.Visible);
+            if (breakChk != null)
+            {
+                Check("换列勾选框宽 <= S(24)", breakChk.Width <= UIUtils.S(24));
+                Check("换列勾选框右边界留白 >= S(4)", breakChk.Right <= w - UIUtils.S(4));
+
+                var sortBtns = row.Controls.Cast<Control>().Where(c => c is LiteSortBtn).ToList();
+                int maxSortRight = sortBtns.Count > 0 ? sortBtns.Max(c => c.Right) : 0;
+                Check("换列勾选框不与上下箭头重叠", breakChk.Left >= maxSortRight);
+            }
+
+            // ③ 上下箭头
+            var sorts = row.Controls.Cast<Control>().Where(c => c is LiteSortBtn).OrderBy(c => c.Left).ToList();
+            if (sorts.Count == 2) Check("上下箭头互不重叠", sorts[0].Right <= sorts[1].Left);
+
+            // ④ 输入框不压勾选框
+            var checks = row.Controls.Cast<Control>().Where(c => c is LiteCheck && c.Visible).ToList();
+            var inputs = row.Controls.Cast<Control>().Where(c => c is LiteUnderlineInput && c.Visible).ToList();
+            foreach (var inp in inputs)
+                foreach (var chk in checks)
+                    Check("输入框不压勾选框(" + chk.Text + ")", inp.Right <= chk.Left);
+
+            row.Dispose();
+        }
+
+        private static void Check(string name, bool ok)
+        {
+            if (ok) { _pass++; return; }
+            _fail++;
+            Console.WriteLine("  FAIL: " + name);
+        }
+    }
+}

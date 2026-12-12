@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="测试程序.cs.txt" />
+    <!-- 只编译纯函数文件：零依赖（只用 System），不拖 WinForms / UIUtils / 硬件层 -->
+    <Compile Include="../../src/Core/StatusColorPolicy.cs" Link="着色规则.cs" />
+  </ItemGroup>
+</Project>

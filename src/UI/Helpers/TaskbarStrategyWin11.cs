@@ -71,6 +71,28 @@ namespace LiteMonitor.src.UI.Helpers
             }
         }
 
+        /// <summary>
+        /// Z 序守卫：已挂载成任务栏子窗口时用 HWND_TOP 重排兄弟顺序（子窗口的置顶层概念无效）；
+        /// 意外脱离成顶层窗口时才退回 HWND_TOPMOST。两种情况都不激活窗口。
+        /// </summary>
+        public bool EnsureOnTop()
+        {
+            if (!IsWindow(_form.Handle)) return false;
+
+            IntPtr parent = GetParent(_form.Handle);
+            if (parent != IntPtr.Zero)
+            {
+                SetWindowPos(_form.Handle, HWND_TOP, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            else
+            {
+                SetWindowPos(_form.Handle, HWND_TOPMOST, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+            return true;
+        }
+
         public void Restore()
         {
             // Win11 模式没有修改系统窗口，不需要恢复

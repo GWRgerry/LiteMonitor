@@ -45,6 +45,13 @@ namespace LiteMonitor.src.UI.Helpers
         /// 是否拥有内部布局逻辑（如 Win10 挤占模式）
         /// </summary>
         bool HasInternalLayout { get; }
+
+        /// <summary>
+        /// 重新插入 Z 序，让面板重新可见但绝不激活、不抢焦点。
+        /// 由 TaskbarZOrderGuard 在「前台窗口变化 / 模态解除 / 定时兜底」时调用。
+        /// 返回 true 表示本次确实动了窗口（调用方可据此判断是否发生了重排）。
+        /// </summary>
+        bool EnsureOnTop();
     }
 
     internal static class NativeMethods
@@ -57,12 +64,26 @@ namespace LiteMonitor.src.UI.Helpers
         public const int WS_EX_LAYERED = 0x80000;
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         public const uint LWA_COLORKEY = 0x00000001;
+        public const uint SWP_NOSIZE = 0x0001;
+        public const uint SWP_NOMOVE = 0x0002;
         public const uint SWP_NOZORDER = 0x0004;
         public const uint SWP_NOACTIVATE = 0x0010;
         public const uint SWP_SHOWWINDOW = 0x0040;
+        public const uint SWP_NOOWNERZORDER = 0x0200;
         public static readonly IntPtr HWND_TOPMOST = (IntPtr)(-1);
+        /// <summary>Z 序插入点：置顶子窗口的兄弟顺序最上层（子窗口没有 topmost 概念，只能靠它重排）。</summary>
+        public static readonly IntPtr HWND_TOP = (IntPtr)(0);
         public const int WS_EX_TRANSPARENT = 0x00000020;
+        public const int WS_EX_TOPMOST = 0x00000008;
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
+        // ---- WinEvent：任务栏面板的 Z 序守卫用（前台窗口变化时重新置顶）----
+        public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+        public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+
+        /// <summary>WinEvent 回调。必须由调用方持有引用，否则委托被 GC 后回调会静默失效。</summary>
+        public delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT { public int X, Y; }
@@ -88,8 +109,21 @@ namespace LiteMonitor.src.UI.Helpers
         [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
 
+        // ---- Z 序守卫 / 模态禁用自愈用 ----
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool IsWindowEnabled(IntPtr hWnd);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool EnableWindow(IntPtr hWnd, bool bEnable);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc,
+            WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
         public const uint GW_CHILD = 5;
         public const uint GW_HWNDNEXT = 2;
+        public const uint GW_HWNDPREV = 3;
 
         /// <summary>
         /// 按类名逐层查找子窗口（广度优先，默认最多 3 层）。
@@ -263,6 +297,24 @@ namespace LiteMonitor.src.UI.Helpers
         public void AttachToTaskbar(IntPtr taskbarHandle)
         {
             _strategy.Attach(taskbarHandle);
+        }
+
+        /// <summary>
+        /// 把面板重新插回可见的 Z 序位置（不移动、不缩放、不激活、不抢焦点）。
+        /// 由 TaskbarZOrderGuard 在前台窗口变化或检测到遮挡时调用，
+        /// 具体怎么做由策略决定：顶层浮层重插 HWND_TOPMOST，挤占式重排 ReBar 内兄弟顺序。
+        /// </summary>
+        public bool EnsureOnTop()
+        {
+            try
+            {
+                return _strategy.EnsureOnTop();
+            }
+            catch
+            {
+                // Z 序调整失败绝不能影响主循环（窗口可能正在销毁）
+                return false;
+            }
         }
 
         public void SetPosition(IntPtr taskbarHandle, int left, int top, int w, int h, int manualOffset = 0, bool alignLeft = true)

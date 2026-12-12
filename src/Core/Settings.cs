@@ -203,10 +203,30 @@ namespace LiteMonitor
         public int WebServerPort { get; set; } = 5000; // 默认端口
         public string WebServerPassword { get; set; } = ""; // 访问密码
 
+        /// <summary>
+        /// 允许局域网（非本机）修改网页外观，默认关闭。
+        /// 关闭时与历史版本一致：没设网页密码就只有本机（回环地址）能 POST /api/webui 保存外观，
+        /// 局域网设备点「保存」会收到 403 loopback_only。
+        /// 打开后即使没设网页密码，局域网设备也能保存外观。
+        /// 设了网页密码时始终按密码校验，本开关不参与。
+        /// </summary>
+        public bool WebUiAllowRemoteEdit { get; set; } = false;
+
         // 网页端自定义（外观 / 显示项 / 整页模板）；旧配置没有该节点时由 Load() 补默认值
         public WebUiConfig WebUi { get; set; } = new WebUiConfig();
 
+        /// <summary>
+        /// 各类指标的默认着色阈值（开发者给的默认值，设置页可改）。
+        /// </summary>
         public ThresholdsSet Thresholds { get; set; } = new ThresholdsSet();
+
+        /// <summary>
+        /// 单项着色覆盖，key 为监控项 Key（与 MonitorItems 的 Key 同源，如 "CPU.Power"、"BAT.Voltage"）。
+        /// 没出现在字典里的项全部跟随 Thresholds 的类别默认；出现在字典里的项按
+        /// StatusColorRule 的「null/空 = 跟随上级」规则逐字段合并（见 StatusColorPolicy.Merge）。
+        /// 老配置没有该字段时反序列化保留空字典，向后兼容，不需要迁移。
+        /// </summary>
+        public Dictionary<string, StatusColorRule> StatusColorOverrides { get; set; } = new Dictionary<string, StatusColorRule>();
 
         [JsonIgnore] public DateTime LastAlertTime { get; set; } = DateTime.MinValue;
         [JsonIgnore] public long SessionUploadBytes { get; set; } = 0;
@@ -259,6 +279,36 @@ namespace LiteMonitor
             if (_instance.CpuCoreGradientStops == null || _instance.CpuCoreGradientStops.Count == 0)
             {
                 _instance.CpuCoreGradientStops = CpuCoreGradient.CreateDefault();
+            }
+
+            // 兼容旧配置：着色阈值节点缺失或被写成 null 时补默认值。
+            // 老版本 settings.json 里 Thresholds 只有 8 项、且 ValueRange 没有 Enabled 字段，
+            // System.Text.Json 反序列化时会保留属性初始化值 —— 于是新加的 Freq/Power/... 各自拿到
+            // 构造器里写的默认值、Enabled 拿到 true，天然向后兼容，这里只需兜住「整块为 null」的情况。
+            if (_instance.Thresholds == null)
+            {
+                _instance.Thresholds = new ThresholdsSet();
+            }
+            // 再兜一层：某个类别被显式写成 null（手改配置/旧工具写坏）时补回默认，
+            // 否则 Merge 会用 Warn=Crit=0 兜底，导致该类别「只要不为 0 就变红」。
+            StatusColorPolicy.Normalize(_instance.Thresholds);
+
+            if (_instance.StatusColorOverrides == null)
+            {
+                _instance.StatusColorOverrides = new Dictionary<string, StatusColorRule>();
+            }
+
+            // 清理所有字段都为空的覆盖项：设置页把某行恢复默认时会删 key，
+            // 但手改 settings.json / 旧版本写入的残留可能还留着空对象，
+            // 留着不影响判定（全 null = 完全跟随类别），只是让配置文件更难读。
+            if (_instance.StatusColorOverrides.Count > 0)
+            {
+                var emptyKeys = new List<string>();
+                foreach (var kv in _instance.StatusColorOverrides)
+                {
+                    if (kv.Value == null || kv.Value.IsEmpty) emptyKeys.Add(kv.Key);
+                }
+                foreach (var k in emptyKeys) _instance.StatusColorOverrides.Remove(k);
             }
 
             // 电池文本项：两个开关只是 MonitorItems 可见性的便捷入口，
@@ -424,25 +474,9 @@ namespace LiteMonitor
         }
     }
 
-    public class ThresholdsSet
-    {
-        public ValueRange Load { get; set; } = new ValueRange { Warn = 60, Crit = 85 };
-        public ValueRange Temp { get; set; } = new ValueRange { Warn = 50, Crit = 70 };
-        public ValueRange DiskIOMB { get; set; } = new ValueRange { Warn = 2, Crit = 8 };
-        public ValueRange NetUpMB { get; set; } = new ValueRange { Warn = 1, Crit = 2 };
-        public ValueRange NetDownMB { get; set; } = new ValueRange { Warn = 2, Crit = 8 };
-        public ValueRange DataUpMB { get; set; } = new ValueRange { Warn = 512, Crit = 1024 };
-        public ValueRange DataDownMB { get; set; } = new ValueRange { Warn = 2048, Crit = 5096 };
-
-        /// <summary>FPS 反向阈值：低于 Crit 判红、低于 Warn 判黄（越高越好）。</summary>
-        public ValueRange Fps { get; set; } = new ValueRange { Warn = 45, Crit = 30 };
-    }
-
-    public class ValueRange
-    {
-        public double Warn { get; set; } = 0;
-        public double Crit { get; set; } = 0;
-    }
+    // ThresholdsSet / ValueRange / StatusColorRule 已移到 src/Core/StatusColorPolicy.cs。
+    // 移出去的原因：test/着色规则回归 要直接编译那一份纯逻辑（零依赖），
+    // 而 Settings.cs 依赖 UIUtils / TextMetrics / Plugins，拖不进测试工程。
 
     public class PluginInstanceConfig
     {

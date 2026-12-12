@@ -109,9 +109,16 @@ namespace LiteMonitor
         public int CachedColorState { get; private set; } = 0;
         public double CachedPercent { get; private set; } = 0.0;
 
+        /// <summary>
+        /// 数值文字颜色。先取该项在设置页里配的自定义三色（空串 = 跟随主题），
+        /// 再回落到主题的 ValueSafe / ValueWarn / ValueCrit。
+        /// 三端一致的关键：颜色与 CachedColorState 都只由 MetricUtils 决定，
+        /// 任务栏复用本方法，网页端由服务端下发同一份三色。
+        /// </summary>
         public Color GetTextColor(Theme t)
         {
-            return UIUtils.GetStateColor(CachedColorState, t, true);
+            var (normal, warn, crit) = MetricUtils.ResolveColor(Key);
+            return UIUtils.GetStateColor(CachedColorState, t, true, normal, warn, crit);
         }
 
         public string GetFormattedText(bool isHorizontal)

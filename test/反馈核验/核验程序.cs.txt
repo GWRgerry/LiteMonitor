@@ -51,6 +51,8 @@ namespace LiteMonitor
     public class Settings
     {
         public string WebServerPassword { get; set; } = "";
+        // 与主工程同名属性：WebSessionManager 的 POST /api/webui 会读它决定是否放行非本机保存
+        public bool WebUiAllowRemoteEdit { get; set; } = false;
         public int RefreshMs { get; set; } = RefreshRate.DefaultMs;
         public LiteMonitor.src.Core.WebUiConfig WebUi { get; set; } = new();
         public static Settings Load() => new();

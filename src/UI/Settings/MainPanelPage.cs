@@ -175,6 +175,18 @@ namespace LiteMonitor.src.UI.SettingsPage
                 () => Config.WebShowCpuCores,
                 v => { if (Config != null) Config.WebShowCpuCores = v; });
 
+            // 网页卡片样式：0=圆环+数值行（classic），1=历史曲线+指标行（chart，对应上游 #626 的样式）
+            // 用索引下拉而不是按文本绑定，配置里仍存 'classic' / 'chart' 两个稳定字符串。
+            group.AddComboIndex(this, "Menu.WebCardStyle",
+                new[] { LanguageManager.T("Menu.WebCardClassic"), LanguageManager.T("Menu.WebCardChart") },
+                () => string.Equals(Config?.WebUi?.CardStyle, "chart", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+                v => { if (Config?.WebUi != null) { Config.WebUi.CardStyle = v == 1 ? "chart" : "classic"; } });
+
+            // 网页配色跟随主程序主题（默认关闭，保持老外观）
+            group.AddToggle(this, "Menu.WebFollowTheme",
+                () => Config?.WebUi?.FollowDesktopTheme ?? false,
+                v => { if (Config?.WebUi != null) Config.WebUi.FollowDesktopTheme = v; });
+
             
 
             // Password
@@ -183,6 +195,12 @@ namespace LiteMonitor.src.UI.SettingsPage
                 v => Config.WebServerPassword = v,
                 LanguageManager.T("Menu.WebServerPasswordTip"),
                 100, HorizontalAlignment.Center);
+
+            // [新增] 允许局域网修改网页外观，默认关闭。
+            // 关闭时未设密码只有本机能保存；开启后局域网设备也能保存（设了密码仍按密码校验）。
+            group.AddToggle(this, "Menu.WebUiAllowRemoteEdit",
+                () => Config?.WebUiAllowRemoteEdit ?? false,
+                v => { if (Config != null) Config.WebUiAllowRemoteEdit = v; });
 
             // C. API Link
             bool isChinese = !string.IsNullOrEmpty(Config.Language) && 

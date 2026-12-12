@@ -60,9 +60,11 @@ namespace LiteMonitor.src.Core
         // [Optimization] Cache data size units
         private static readonly string[] _dataSizes = { "KB", "MB", "GB", "TB", "PB" };
 
-        public const int STATE_SAFE = 0;
-        public const int STATE_WARN = 1;
-        public const int STATE_CRIT = 2;
+        // 状态常量：数值与 StatusColorPolicy.cs 里的 MetricStates 是同一套定义，
+        // 这里引用它们而不是再写一遍 0/1/2，避免两处漂移（StatusColorPolicy 要能脱离本文件独立编译）。
+        public const int STATE_SAFE = MetricStates.Safe;
+        public const int STATE_WARN = MetricStates.Warn;
+        public const int STATE_CRIT = MetricStates.Crit;
 
         // =========================================================
         // 2. 类型解析 (原 MetricHelper)
@@ -345,78 +347,181 @@ namespace LiteMonitor.src.Core
         // =========================================================
         // 4. 评估逻辑 (原 MetricEvaluator)
         // =========================================================
+        /// <summary>
+        /// 判定某个监控项的显示状态（0 正常 / 1 警告 / 2 严重）。
+        ///
+        /// 【唯一入口】桌面主面板（MetricItem）、任务栏（TaskbarRenderer）、
+        /// 网页端（LiteWebServer）都调用这一个方法，因此三端着色天然一致，
+        /// 不要在任意一端再写一套阈值判断。
+        ///
+        /// 所有阈值都来自 Settings.Thresholds（类别默认）叠加
+        /// Settings.StatusColorOverrides（单项覆盖），由 <see cref="ResolveRange"/> 合并，
+        /// 判定本身交给纯函数 <see cref="StatusColorPolicy.EvaluateRule"/>。
+        /// 代码里不再允许出现写死的 80/90/60/20。
+        /// </summary>
         public static int GetState(string key, double value)
         {
             if (double.IsNaN(value)) return STATE_SAFE;
             if (key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase) && value < 0) return STATE_SAFE;
 
             var type = GetType(key);
-            double checkValue = value;
 
-            // 对于动态范围的指标 (CPU频率, 功耗, 转速, FPS)，
-            // 状态判断应该基于它们相对于"历史最大值"的百分比，而不是绝对数值。
-            // 例如：如果 CPU 频率跑到了 历史最大值的 90%，就认为是高负载(红色)。
-            // 否则 4.0GHz 可能永远触发不了阈值。
+            // 纯文本项（电池剩余时间/容量、已提交内存…）没有阈值语义，始终正常色
+            if (type == MetricType.Text) return STATE_SAFE;
+
+            // 电池电压：唯一一个「绝对值 + 反向」的项。
+            // 电压高低不能用「相对学习上限的百分比」衡量（充满 12.6V 是 100%，
+            // 掉到 11.5V 只有 91% 却已经该充电了），所以这里直接用原始伏数，
+            // reverse=true：低于 Warn 黄、低于 Crit 红。
+            if (type == MetricType.Voltage && IsBatteryKey(key))
+            {
+                return StatusColorPolicy.EvaluateRule(ResolveRange(key), value, true);
+            }
+
+            // 自适应指标（频率/功耗/转速/CPU与GPU电压/电流）：
+            // 数值本身没有固定上限，判定用的是「相对学习上限的百分比」。
+            // 默认阈值见 ThresholdsSet.Freq/Power/Rpm/Voltage/Current。
             if (type is MetricType.Frequency or MetricType.Power or MetricType.RPM or MetricType.Voltage or MetricType.Current)
             {
-                 // [Refactor] Use GetAdaptivePercentage directly since we are already inside the adaptive type check block
-                 checkValue = GetAdaptivePercentage(key, value) * 100.0;
+                double checkPercent = GetAdaptivePercentage(key, value) * 100.0;
+                return StatusColorPolicy.EvaluateRule(ResolveRange(key), checkPercent, false);
+            }
 
-                 if (checkValue >= 90) return STATE_CRIT;
-                 if (checkValue >= 80) return STATE_WARN;
-                 return STATE_SAFE;
-            }
-            else if (type == MetricType.FPS)
+            // FPS 反向判定：帧率越高越好，低于阈值才报警（阈值见 Thresholds.Fps）
+            if (type == MetricType.FPS)
             {
-                // FPS 反向判定：帧率越高越好，低于阈值才报警（阈值见 Thresholds.Fps）
-                var (fpsWarn, fpsCrit) = GetThresholds(key);
-                if (checkValue <= fpsCrit) return STATE_CRIT;
-                if (checkValue <= fpsWarn) return STATE_WARN;
-                return STATE_SAFE;
+                return StatusColorPolicy.EvaluateRule(ResolveRange(key), value, true);
             }
-            else if (type == MetricType.Text)
-            {
-                // 纯文本项没有阈值语义，始终正常色
-                return STATE_SAFE;
-            }
-            else if (type is MetricType.DataSpeed or MetricType.DataSize)
+
+            double checkValue = value;
+            if (type is MetricType.DataSpeed or MetricType.DataSize)
             {
                 checkValue = value / 1048576.0; // To MB
             }
 
-            var (warn, crit) = GetThresholds(key);
-
-            // 电池低电量反向判断
+            // 电池电量反向：低于阈值才报警（阈值见 Thresholds.BatPercent）
             if (key.Equals("BAT.Percent", StringComparison.OrdinalIgnoreCase))
             {
-                if (checkValue <= crit) return STATE_CRIT;
-                if (checkValue <= warn) return STATE_WARN;
-                return STATE_SAFE;
+                return StatusColorPolicy.EvaluateRule(ResolveRange(key), checkValue, true);
             }
 
-            if (checkValue >= crit) return STATE_CRIT;
-            if (checkValue >= warn) return STATE_WARN;
-
-            return STATE_SAFE;
+            return StatusColorPolicy.EvaluateRule(ResolveRange(key), checkValue, false);
         }
 
-        public static (double warn, double crit) GetThresholds(string key)
+        /// <summary>是否为电池相关键（BAT.*）。用于把 BAT.Voltage 从「百分比电压」分支里摘出来。</summary>
+        private static bool IsBatteryKey(string key)
+            => !string.IsNullOrEmpty(key) && key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 取某个监控项「当前生效」的阈值规则：类别默认（ThresholdsSet）叠加单项覆盖
+        /// （Settings.StatusColorOverrides），覆盖里为 null 的字段回落到类别默认。
+        /// 这是阈值读取的唯一入口，GetThresholds 只是它的一层兼容外壳。
+        /// </summary>
+        public static ValueRange ResolveRange(string key)
         {
             var cfg = Settings.Load();
-            var th = cfg.Thresholds;
+            var th = cfg.Thresholds ?? new ThresholdsSet();
+
+            var baseRange = GetCategoryRange(key, th);
+            var ov = FindOverride(cfg, key);
+
+            return StatusColorPolicy.Merge(baseRange, ov);
+        }
+
+        /// <summary>
+        /// 取某个监控项实际的类别默认规则（不含单项覆盖）。按 MetricType 分发。
+        /// </summary>
+        public static ValueRange GetCategoryRange(string key, ThresholdsSet th)
+        {
+            if (th == null) th = new ThresholdsSet();
             var type = GetType(key);
 
-            return type switch
+            switch (type)
             {
-                MetricType.Temperature => (th.Temp.Warn, th.Temp.Crit),
-                MetricType.DataSpeed => key.StartsWith("NET") 
-                    ? (key.IndexOf("UP", StringComparison.OrdinalIgnoreCase) >= 0 ? (th.NetUpMB.Warn, th.NetUpMB.Crit) : (th.NetDownMB.Warn, th.NetDownMB.Crit))
-                    : (th.DiskIOMB.Warn, th.DiskIOMB.Crit),
-                MetricType.DataSize => (key.IndexOf("UP", StringComparison.OrdinalIgnoreCase) >= 0 ? (th.DataUpMB.Warn, th.DataUpMB.Crit) : (th.DataDownMB.Warn, th.DataDownMB.Crit)),
-                MetricType.FPS => (th.Fps.Warn, th.Fps.Crit),
-                MetricType.Percent => key.Equals("BAT.Percent", StringComparison.OrdinalIgnoreCase) ? (60, 20) : (th.Load.Warn, th.Load.Crit),
-                _ => (th.Load.Warn, th.Load.Crit)
-            };
+                case MetricType.Temperature:
+                    return th.Temp;
+
+                case MetricType.DataSpeed:
+                    if (key.StartsWith("NET", StringComparison.OrdinalIgnoreCase))
+                        return HasUpMarker(key) ? th.NetUpMB : th.NetDownMB;
+                    return th.DiskIOMB;
+
+                case MetricType.DataSize:
+                    return HasUpMarker(key) ? th.DataUpMB : th.DataDownMB;
+
+                case MetricType.FPS:
+                    return th.Fps;
+
+                case MetricType.Frequency:
+                    return th.Freq;
+
+                case MetricType.Power:
+                    return th.Power;
+
+                case MetricType.RPM:
+                    return th.Rpm;
+
+                case MetricType.Voltage:
+                    // 电池电压与 CPU/GPU 电压语义完全不同（绝对值 vs 相对上限），必须分开
+                    return IsBatteryKey(key) ? th.BatVoltage : th.Voltage;
+
+                case MetricType.Current:
+                    return th.Current;
+
+                case MetricType.Percent:
+                    return key.Equals("BAT.Percent", StringComparison.OrdinalIgnoreCase) ? th.BatPercent : th.Load;
+
+                default:
+                    return th.Load;
+            }
+        }
+
+        /// <summary>key 里是否带 UP 标记（NET.Up / DATA.DayUp / CPU.Upload 之类）。</summary>
+        private static bool HasUpMarker(string key)
+            => key.IndexOf("UP", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>
+        /// 在 StatusColorOverrides 里查某个 key 的覆盖项。
+        /// 先按原样精确命中（正常路径，零额外开销），未命中且配置里确有覆盖项时
+        /// 再做一次忽略大小写的兜底（手改 settings.json 写错大小写时不至于静默失效）。
+        /// </summary>
+        private static StatusColorRule? FindOverride(Settings cfg, string key)
+        {
+            var dict = cfg.StatusColorOverrides;
+            if (dict == null || dict.Count == 0 || string.IsNullOrEmpty(key)) return null;
+
+            if (dict.TryGetValue(key, out var exact)) return exact;
+
+            foreach (var kv in dict)
+            {
+                if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase)) return kv.Value;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 取某个监控项「当前生效」的三色（正常 / 警告 / 严重），返回 hex 字符串。
+        ///
+        /// 空串表示「用主题色」：Core 层刻意不读 ThemeManager（保持 Core 不依赖 UI 主题），
+        /// 由调用方在拿到空串时回落到 ValueSafe / ValueWarn / ValueCrit。
+        /// </summary>
+        public static (string normal, string warn, string crit) ResolveColor(string key)
+        {
+            var cfg = Settings.Load();
+            var ov = FindOverride(cfg, key);
+            if (ov == null) return ("", "", "");
+
+            return (ov.NormalColor ?? "", ov.WarnColor ?? "", ov.CritColor ?? "");
+        }
+
+        /// <summary>
+        /// 兼容旧签名：返回 (警告阈值, 严重阈值)。已转调 <see cref="ResolveRange"/>，
+        /// 因此同样会带上单项覆盖。新代码请直接用 ResolveRange / GetState。
+        /// </summary>
+        public static (double warn, double crit) GetThresholds(string key)
+        {
+            var r = ResolveRange(key);
+            return (r.Warn, r.Crit);
         }
 
         /// <summary>

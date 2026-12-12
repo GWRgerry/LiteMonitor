@@ -168,9 +168,9 @@ namespace LiteMonitor
             }
             else
             {
-                // 原有模式
+                // 原有模式：先看该项有没有配自定义三色（设置页「单项覆盖」），没有就用任务栏的固定三档色。
                 labelColor = light ? LABEL_LIGHT : LABEL_DARK;
-                valueColor = GetStateColor(item.CachedColorState, light);
+                valueColor = GetStateColor(item.CachedColorState, light, item.Key);
             }
 
             // ★★★ 修复：如果开启了隐藏标签 (如 IP/Dashboard)，则仅绘制 Value (左对齐) ★★★
@@ -205,8 +205,21 @@ namespace LiteMonitor
             );
         }
         // [新增] 辅助：根据状态快速获取颜色 (替代原来的 PickColor)
-        private static Color GetStateColor(int state, bool light)
+        // key 非空时优先用该项在设置页里配的自定义三色，空串回落到任务栏固定三档色。
+        // 任务栏不读主题（它要跟任务栏本身配色），但仍要与主面板/网页端保持同一套阈值与自定义色。
+        private static Color GetStateColor(int state, bool light, string? key = null)
         {
+            if (!string.IsNullOrEmpty(key))
+            {
+                var (cN, cW, cC) = MetricUtils.ResolveColor(key);
+                string custom = state == 2 ? cC : state == 1 ? cW : cN;
+                if (!string.IsNullOrWhiteSpace(custom))
+                {
+                    var c = ThemeManager.ParseColor(custom);
+                    if (c != Color.Transparent) return c;
+                }
+            }
+
             if (state == 2) return light ? CRIT_LIGHT : CRIT_DARK;
             if (state == 1) return light ? WARN_LIGHT : WARN_DARK;
             return light ? SAFE_LIGHT : SAFE_DARK;

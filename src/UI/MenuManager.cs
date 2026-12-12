@@ -450,6 +450,21 @@ namespace LiteMonitor
             {
                 try
                 {
+                    // [复用] 设置页已经是打开状态时不再新建一个，直接激活已有窗口并切到目标页。
+                    // 任务栏面板的右键菜单在设置页模态期间现在也能弹出（见 TaskbarZOrderGuard），
+                    // 若不判重就会叠出第二个设置窗口，破坏「设置页只有一个、且保持模态」的语义。
+                    foreach (Form openForm in Application.OpenForms)
+                    {
+                        if (openForm is LiteMonitor.src.UI.SettingsForm existing && !existing.IsDisposed)
+                        {
+                            if (!string.IsNullOrEmpty(targetPage)) existing.SwitchPage(targetPage);
+                            if (existing.WindowState == FormWindowState.Minimized)
+                                existing.WindowState = FormWindowState.Normal;
+                            existing.Activate();
+                            return;
+                        }
+                    }
+
                     // 打开设置窗口
                     using (var f = new LiteMonitor.src.UI.SettingsForm(cfg, ui, form))
                     {

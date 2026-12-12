@@ -63,6 +63,13 @@ namespace LiteMonitor
         private const int WM_RBUTTONDOWN = 0x0204;
         private const int WM_RBUTTONUP = 0x0205;
         private const int WM_LBUTTONDBLCLK = 0x0203;
+        private const int WM_ENABLE = 0x000A;
+
+        // [窗口层守卫] 负责两件事：
+        // 1) 前台窗口变化（焦点切到任务栏、开始菜单展开/收起）后把面板重新置顶，避免被压住看不见；
+        // 2) 设置页 ShowDialog 期间模态循环把面板禁用后立刻恢复可用，让左右键仍能响应。
+        // 两者都不激活窗口、不抢焦点。
+        private readonly TaskbarZOrderGuard _zOrderGuard;
 
         public TaskbarForm(Settings cfg, UIController ui, MainForm mainForm)
         {
@@ -74,6 +81,7 @@ namespace LiteMonitor
             // 初始化组件
             _winHelper = new TaskbarWinHelper(this);
             _bizHelper = new TaskbarBizHelper(this, _cfg, _winHelper);
+            _zOrderGuard = new TaskbarZOrderGuard(this, _winHelper);
 
             // 窗体属性
             FormBorderStyle = FormBorderStyle.None;
@@ -152,6 +160,7 @@ namespace LiteMonitor
         {
             if (disposing)
             {
+                _zOrderGuard?.Dispose();
                 _winHelper?.RestoreTaskbar();
                 _timer.Stop();
                 _timer.Dispose();
@@ -163,6 +172,23 @@ namespace LiteMonitor
 
         protected override void WndProc(ref Message m)
         {
+            // [模态自愈] 设置页 ShowDialog 期间，模态消息循环会对同一线程上所有顶层窗口
+            // EnableWindow(FALSE)（面板没有 owner 也一样，实测），被禁用的窗口收到点击只会
+            // 发系统提示音、消息根本进不到这里 —— 这就是「打开设置页后左右键没动作、只响提示音」。
+            // 收到「被禁用」的通知后立刻把自己重新启用，并且不把这条消息交给基类：
+            // 交给基类会让 WinForms 认为控件已禁用，把后续鼠标消息一起丢掉。
+            // 只启用自己，绝不 Activate，设置页仍是唯一的模态窗口。
+            if (m.Msg == WM_ENABLE)
+            {
+                if (m.WParam == IntPtr.Zero)
+                {
+                    _zOrderGuard?.EnsureEnabled();
+                    return;
+                }
+                base.WndProc(ref m);
+                return;
+            }
+
             // [Fix] 兼容性修复：在 Win11 25H2 + StartAllBack 环境下，
             // 右键事件会穿透到原生任务栏。
             // 因此不再区分系统版本，统一拦截右键按下和抬起消息。
@@ -173,7 +199,16 @@ namespace LiteMonitor
 
             if (m.Msg == WM_RBUTTONUP)
             {
-                this.BeginInvoke(new Action(ShowContextMenu));
+                // [模态] 两条配合的改动：
+                // 1) 先把面板自己恢复成可用状态。窗口被模态循环禁用时点击根本进不到 WndProc，
+                //    这一句是兜底（WM_ENABLE 那条路径通常已经先恢复了）。
+                // 2) 改为同步弹菜单，不再 BeginInvoke。点击是在 wParam 的鼠标释放消息里处理的，
+                //    同步弹出可以让菜单立刻跟上这次输入；投递到消息队列会晚一拍，
+                //    菜单可能在鼠标捕获已经转移之后才出现。
+                // 实测：模态期间 ContextMenuStrip.Show 正常工作，菜单不会被模态循环关掉，
+                // 设置页也不受影响（仍 enabled、仍可见）。
+                _zOrderGuard?.EnsureEnabled();
+                ShowContextMenu();
                 return; 
             }
 
@@ -182,6 +217,10 @@ namespace LiteMonitor
             // 这里直接在消息层处理 WM_LBUTTONDBLCLK，确保双击动作始终能被触发。
             if (m.Msg == WM_LBUTTONDBLCLK)
             {
+                // 双击可能弹出主面板或设置页，这里只恢复自己的可用状态，
+                // 不做强制置顶：会话刚弹出的窗口（尤其模态设置页）不该被面板反压在下面。
+                // 面板自身的可见性由 Tick 的常规置顶逻辑与前台变化监听负责。
+                _zOrderGuard?.EnsureEnabled();
                 _bizHelper.HandleDoubleClick(_mainForm, _ui);
                 return;
             }
@@ -198,9 +237,38 @@ namespace LiteMonitor
             }
 
             _currentMenu = MenuManager.Build(_mainForm, _cfg, _ui, "Taskbar");
-            
-            TaskbarWinHelper.ActivateWindow(this.Handle);
+
+            // 原来这里无条件调 TaskbarWinHelper.ActivateWindow(this.Handle)（= SetForegroundWindow），
+            // 目的是让菜单能收到键盘输入。但设置页开着时面板是被模态循环禁用的，
+            // 强行置前台既可能失败，也可能把设置页的激活状态抢走（用户正在操作的窗口不该被顶掉）。
+            // 实测：只要面板是 enabled 状态，模态期间 ContextMenuStrip.Show 就能正常接收
+            // 鼠标与键盘、菜单也不会被模态循环关掉，因此模态期间只保证自己可用、不抢前台；
+            // 没有模态窗口时保持原来的行为不变。
+            if (IsModalFormOpen())
+            {
+                _zOrderGuard?.EnsureEnabled();
+            }
+            else
+            {
+                TaskbarWinHelper.ActivateWindow(this.Handle);
+            }
+
             _currentMenu.Show(Cursor.Position);
+        }
+
+        /// <summary>
+        /// 线程上是否有模态窗口正开着（设置页 / 关于页都是 ShowDialog）。
+        /// 用 Form.Modal 而不是自己维护标记：ShowDialog 结束后它自动变回 false，
+        /// 不会因为异常路径漏掉复位而让右键菜单永远不进前台。
+        /// </summary>
+        private bool IsModalFormOpen()
+        {
+            foreach (Form f in Application.OpenForms)
+            {
+                if (ReferenceEquals(f, this)) continue;
+                if (f.Modal && f.Visible) return true;
+            }
+            return false;
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -301,6 +369,14 @@ namespace LiteMonitor
 
         private void Tick()
         {
+            // [窗口层] 第一轮 Tick 时窗口句柄已创建，可以安装前台变化监听了（只需装一次）。
+            // 之后每次前台窗口变化都会立刻补一次置顶，所以「焦点切到任务栏」「开始菜单展开」
+            // 这类场景不用等下一次 Tick；这里的低频兜底只处理钩子漏掉的情况
+            //（如 Explorer 自己重绘任务栏、钩子装不上），且只在确实被压住时才动 Z 序。
+            _zOrderGuard?.EnsureHookInstalled();
+            _zOrderGuard?.EnsureEnabled();
+            _zOrderGuard?.EnsureVisible();
+
             // [Fix] 周期性检查句柄，防止 Explorer 重启后句柄失效
             // 优化：仅在重试期或句柄无效时调用 FindHandles，且限制调用频率
             bool isHandleInvalid = !_bizHelper.IsTaskbarValid();

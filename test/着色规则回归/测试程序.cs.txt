@@ -1,0 +1,469 @@
+using System;
+using System.Text.Json;
+using LiteMonitor;
+
+// =============================================================================
+// 状态着色规则回归
+//
+// 只测纯函数层（src/Core/StatusColorPolicy.cs）：默认值、判定方向、启用开关、
+// 单项覆盖合并、以及「旧 settings.json 缺字段」的向后兼容。
+// 不引用 WinForms / UIUtils / 硬件层，跑得快，也不会被管理员权限影响。
+// =============================================================================
+internal static class Program
+{
+    private static int _pass;
+    private static int _fail;
+
+    private static void Check(string name, bool ok)
+    {
+        if (ok) { _pass++; return; }
+        _fail++;
+        Console.WriteLine("FAIL: " + name);
+    }
+
+    private static void CheckState(string name, int actual, int expected)
+    {
+        if (actual == expected) { _pass++; return; }
+        _fail++;
+        Console.WriteLine($"FAIL: {name} 期望 {StateName(expected)} 实际 {StateName(actual)}");
+    }
+
+    private static string StateName(int s) => s switch
+    {
+        MetricStates.Safe => "SAFE(0)",
+        MetricStates.Warn => "WARN(1)",
+        MetricStates.Crit => "CRIT(2)",
+        _ => "?" + s
+    };
+
+    private static void CheckDouble(string name, double actual, double expected)
+    {
+        if (Math.Abs(actual - expected) < 1e-9) { _pass++; return; }
+        _fail++;
+        Console.WriteLine($"FAIL: {name} 期望 {expected} 实际 {actual}");
+    }
+
+    private static int Main()
+    {
+        TestDefaults();
+        TestFrequencyDisabled();
+        TestPower();
+        TestRpm();
+        TestBatteryVoltage();
+        TestBatteryPercent();
+        TestFps();
+        TestEnabledSwitch();
+        TestDirectionBoundaries();
+        TestMerge();
+        TestNormalize();
+        TestJsonBackwardCompat();
+        TestNullAndNaN();
+
+        Console.WriteLine();
+        Console.WriteLine($"着色规则回归：{_pass} 项通过，{_fail} 项失败。");
+        return _fail == 0 ? 0 : 1;
+    }
+
+    // ---------------------------------------------------------------------
+    // 1. 默认值表：开发者给的默认值不能被无意改动
+    // ---------------------------------------------------------------------
+    private static void TestDefaults()
+    {
+        var th = new ThresholdsSet();
+
+        CheckDouble("Load.Warn 默认", th.Load.Warn, 60);
+        CheckDouble("Load.Crit 默认", th.Load.Crit, 85);
+        CheckDouble("Temp.Warn 默认", th.Temp.Warn, 50);
+        CheckDouble("Temp.Crit 默认", th.Temp.Crit, 70);
+        CheckDouble("Fps.Warn 默认", th.Fps.Warn, 45);
+        CheckDouble("Fps.Crit 默认", th.Fps.Crit, 30);
+
+        // 自适应类：相对学习上限的百分比
+        CheckDouble("Freq.Warn 默认", th.Freq.Warn, 80);
+        CheckDouble("Freq.Crit 默认", th.Freq.Crit, 90);
+        Check("Freq 默认禁用", th.Freq.Enabled == false);
+
+        CheckDouble("Power.Warn 默认", th.Power.Warn, 95);
+        CheckDouble("Power.Crit 默认", th.Power.Crit, 100);
+        Check("Power 默认启用", th.Power.Enabled);
+
+        CheckDouble("Rpm.Warn 默认", th.Rpm.Warn, 95);
+        CheckDouble("Rpm.Crit 默认", th.Rpm.Crit, 100);
+        Check("Rpm 默认启用", th.Rpm.Enabled);
+
+        CheckDouble("Voltage.Warn 默认", th.Voltage.Warn, 80);
+        Check("Voltage(CPU/GPU) 默认禁用", th.Voltage.Enabled == false);
+
+        CheckDouble("Current.Warn 默认", th.Current.Warn, 80);
+        Check("Current 默认禁用", th.Current.Enabled == false);
+
+        // 电池：电压是绝对值 V、反向；电量是 %、反向
+        CheckDouble("BatVoltage.Warn 默认", th.BatVoltage.Warn, 11.7);
+        CheckDouble("BatVoltage.Crit 默认", th.BatVoltage.Crit, 11.2);
+        Check("BatVoltage 默认启用", th.BatVoltage.Enabled);
+
+        CheckDouble("BatPercent.Warn 默认", th.BatPercent.Warn, 60);
+        CheckDouble("BatPercent.Crit 默认", th.BatPercent.Crit, 20);
+        Check("BatPercent 默认启用", th.BatPercent.Enabled);
+
+        // 所有类别默认启用（Enabled 的默认值是 true，不是 false）
+        Check("Load 默认启用", th.Load.Enabled);
+        Check("Temp 默认启用", th.Temp.Enabled);
+        Check("Fps 默认启用", th.Fps.Enabled);
+        Check("DiskIOMB 默认启用", th.DiskIOMB.Enabled);
+        Check("NetUpMB 默认启用", th.NetUpMB.Enabled);
+        Check("NetDownMB 默认启用", th.NetDownMB.Enabled);
+        Check("DataUpMB 默认启用", th.DataUpMB.Enabled);
+        Check("DataDownMB 默认启用", th.DataDownMB.Enabled);
+        Check("ValueRange 构造默认启用", new ValueRange().Enabled);
+    }
+
+    // ---------------------------------------------------------------------
+    // 2. 频率默认不变色：即使跑到学习上限的 99% 也必须是 SAFE
+    // ---------------------------------------------------------------------
+    private static void TestFrequencyDisabled()
+    {
+        var th = new ThresholdsSet();
+        foreach (double pct in new[] { 0.0, 50.0, 80.0, 90.0, 99.0, 100.0, 150.0 })
+            CheckState($"频率默认禁用时 {pct}% 应 SAFE", StatusColorPolicy.EvaluateRule(th.Freq, pct, false), MetricStates.Safe);
+
+        // 用户手动启用后才按 80/90 变色
+        var on = new ThresholdsSet().Freq;
+        on.Enabled = true;
+        CheckState("频率启用后 79% SAFE", StatusColorPolicy.EvaluateRule(on, 79, false), MetricStates.Safe);
+        CheckState("频率启用后 80% WARN", StatusColorPolicy.EvaluateRule(on, 80, false), MetricStates.Warn);
+        CheckState("频率启用后 90% CRIT", StatusColorPolicy.EvaluateRule(on, 90, false), MetricStates.Crit);
+    }
+
+    // ---------------------------------------------------------------------
+    // 3. 功耗：99% 还是 SAFE，顶到 100%（学习上限）才变红
+    // ---------------------------------------------------------------------
+    private static void TestPower()
+    {
+        var th = new ThresholdsSet();
+        CheckState("功耗 0% SAFE", StatusColorPolicy.EvaluateRule(th.Power, 0, false), MetricStates.Safe);
+        CheckState("功耗 90% SAFE", StatusColorPolicy.EvaluateRule(th.Power, 90, false), MetricStates.Safe);
+        CheckState("功耗 94.9% SAFE", StatusColorPolicy.EvaluateRule(th.Power, 94.9, false), MetricStates.Safe);
+        CheckState("功耗 95% WARN", StatusColorPolicy.EvaluateRule(th.Power, 95, false), MetricStates.Warn);
+        CheckState("功耗 99% WARN", StatusColorPolicy.EvaluateRule(th.Power, 99, false), MetricStates.Warn);
+        CheckState("功耗 99.9% WARN", StatusColorPolicy.EvaluateRule(th.Power, 99.9, false), MetricStates.Warn);
+        CheckState("功耗 100% CRIT", StatusColorPolicy.EvaluateRule(th.Power, 100, false), MetricStates.Crit);
+        CheckState("功耗 120% CRIT", StatusColorPolicy.EvaluateRule(th.Power, 120, false), MetricStates.Crit);
+    }
+
+    // ---------------------------------------------------------------------
+    // 4. 转速：与功耗同档
+    // ---------------------------------------------------------------------
+    private static void TestRpm()
+    {
+        var th = new ThresholdsSet();
+        CheckState("转速 90% SAFE", StatusColorPolicy.EvaluateRule(th.Rpm, 90, false), MetricStates.Safe);
+        CheckState("转速 99% WARN", StatusColorPolicy.EvaluateRule(th.Rpm, 99, false), MetricStates.Warn);
+        CheckState("转速 100% CRIT", StatusColorPolicy.EvaluateRule(th.Rpm, 100, false), MetricStates.Crit);
+    }
+
+    // ---------------------------------------------------------------------
+    // 5. 电池电压：绝对值 V，反向（越低越坏）
+    // ---------------------------------------------------------------------
+    private static void TestBatteryVoltage()
+    {
+        var th = new ThresholdsSet();
+        var r = th.BatVoltage;
+
+        CheckState("电池电压 12.6V(满) SAFE", StatusColorPolicy.EvaluateRule(r, 12.6, true), MetricStates.Safe);
+        CheckState("电池电压 12.5V SAFE", StatusColorPolicy.EvaluateRule(r, 12.5, true), MetricStates.Safe);
+        CheckState("电池电压 11.8V SAFE", StatusColorPolicy.EvaluateRule(r, 11.8, true), MetricStates.Safe);
+        CheckState("电池电压 11.7V(=Warn) WARN", StatusColorPolicy.EvaluateRule(r, 11.7, true), MetricStates.Warn);
+        CheckState("电池电压 11.5V WARN", StatusColorPolicy.EvaluateRule(r, 11.5, true), MetricStates.Warn);
+        CheckState("电池电压 11.3V WARN", StatusColorPolicy.EvaluateRule(r, 11.3, true), MetricStates.Warn);
+        CheckState("电池电压 11.2V(=Crit) CRIT", StatusColorPolicy.EvaluateRule(r, 11.2, true), MetricStates.Crit);
+        CheckState("电池电压 11.0V CRIT", StatusColorPolicy.EvaluateRule(r, 11.0, true), MetricStates.Crit);
+        CheckState("电池电压 10.9V CRIT", StatusColorPolicy.EvaluateRule(r, 10.9, true), MetricStates.Crit);
+        CheckState("电池电压 0V CRIT", StatusColorPolicy.EvaluateRule(r, 0, true), MetricStates.Crit);
+
+        // 方向反了会怎样：如果误按「越大越坏」判定，12.6V 会变红 —— 用它防回归
+        CheckState("电池电压 12.6V 若按正向判定才 CRIT（反向应 SAFE）",
+                   StatusColorPolicy.EvaluateRule(r, 12.6, false), MetricStates.Crit);
+    }
+
+    // ---------------------------------------------------------------------
+    // 6. 电池电量：% 反向（原写死的 60/20 已移入配置）
+    // ---------------------------------------------------------------------
+    private static void TestBatteryPercent()
+    {
+        var th = new ThresholdsSet();
+        var r = th.BatPercent;
+
+        CheckState("电量 100% SAFE", StatusColorPolicy.EvaluateRule(r, 100, true), MetricStates.Safe);
+        CheckState("电量 61% SAFE", StatusColorPolicy.EvaluateRule(r, 61, true), MetricStates.Safe);
+        CheckState("电量 60% WARN", StatusColorPolicy.EvaluateRule(r, 60, true), MetricStates.Warn);
+        CheckState("电量 50% WARN", StatusColorPolicy.EvaluateRule(r, 50, true), MetricStates.Warn);
+        CheckState("电量 21% WARN", StatusColorPolicy.EvaluateRule(r, 21, true), MetricStates.Warn);
+        CheckState("电量 20% CRIT", StatusColorPolicy.EvaluateRule(r, 20, true), MetricStates.Crit);
+        CheckState("电量 5% CRIT", StatusColorPolicy.EvaluateRule(r, 5, true), MetricStates.Crit);
+        CheckState("电量 0% CRIT", StatusColorPolicy.EvaluateRule(r, 0, true), MetricStates.Crit);
+    }
+
+    // ---------------------------------------------------------------------
+    // 7. FPS：反向（越高越好）
+    // ---------------------------------------------------------------------
+    private static void TestFps()
+    {
+        var th = new ThresholdsSet();
+        var r = th.Fps;
+
+        CheckState("FPS 144 SAFE", StatusColorPolicy.EvaluateRule(r, 144, true), MetricStates.Safe);
+        CheckState("FPS 46 SAFE", StatusColorPolicy.EvaluateRule(r, 46, true), MetricStates.Safe);
+        CheckState("FPS 45(=Warn) WARN", StatusColorPolicy.EvaluateRule(r, 45, true), MetricStates.Warn);
+        CheckState("FPS 40 WARN", StatusColorPolicy.EvaluateRule(r, 40, true), MetricStates.Warn);
+        CheckState("FPS 30(=Crit) CRIT", StatusColorPolicy.EvaluateRule(r, 30, true), MetricStates.Crit);
+        CheckState("FPS 10 CRIT", StatusColorPolicy.EvaluateRule(r, 10, true), MetricStates.Crit);
+    }
+
+    // ---------------------------------------------------------------------
+    // 8. Enabled=false：任何类别、任何值都必须 SAFE
+    // ---------------------------------------------------------------------
+    private static void TestEnabledSwitch()
+    {
+        var off = new ThresholdsSet();
+        off.Load.Enabled = false;
+        off.Temp.Enabled = false;
+        off.Power.Enabled = false;
+        off.Rpm.Enabled = false;
+        off.BatVoltage.Enabled = false;
+        off.BatPercent.Enabled = false;
+        off.Fps.Enabled = false;
+
+        foreach (double v in new[] { -1000.0, 0.0, 1.0, 60.0, 99.0, 100.0, 9999.0 })
+        {
+            CheckState($"禁用后 Load {v} SAFE", StatusColorPolicy.EvaluateRule(off.Load, v, false), MetricStates.Safe);
+            CheckState($"禁用后 Temp {v} SAFE", StatusColorPolicy.EvaluateRule(off.Temp, v, false), MetricStates.Safe);
+            CheckState($"禁用后 Power {v} SAFE", StatusColorPolicy.EvaluateRule(off.Power, v, false), MetricStates.Safe);
+            CheckState($"禁用后 Rpm {v} SAFE", StatusColorPolicy.EvaluateRule(off.Rpm, v, false), MetricStates.Safe);
+            CheckState($"禁用后 Fps {v} 反向 SAFE", StatusColorPolicy.EvaluateRule(off.Fps, v, true), MetricStates.Safe);
+            CheckState($"禁用后 BatPercent {v} 反向 SAFE", StatusColorPolicy.EvaluateRule(off.BatPercent, v, true), MetricStates.Safe);
+        }
+
+        // 电池电压：连「低沉」都不该变色
+        CheckState("禁用后电池电压 10.0V SAFE", StatusColorPolicy.EvaluateRule(off.BatVoltage, 10.0, true), MetricStates.Safe);
+        CheckState("禁用后电池电压 5.0V SAFE", StatusColorPolicy.EvaluateRule(off.BatVoltage, 5.0, true), MetricStates.Safe);
+
+        // 单独关一项不影响其它项
+        var onlyOff = new ThresholdsSet();
+        onlyOff.Load.Enabled = false;
+        CheckState("只关 Load：Load 100 SAFE", StatusColorPolicy.EvaluateRule(onlyOff.Load, 100, false), MetricStates.Safe);
+        CheckState("只关 Load：Temp 80 仍 CRIT", StatusColorPolicy.EvaluateRule(onlyOff.Temp, 80, false), MetricStates.Crit);
+    }
+
+    // ---------------------------------------------------------------------
+    // 9. 边界：恰好等于阈值时的归属（>= 取严、<= 取严）
+    // ---------------------------------------------------------------------
+    private static void TestDirectionBoundaries()
+    {
+        var r = new ValueRange { Warn = 50, Crit = 80, Enabled = true };
+
+        CheckState("正向 49.99 SAFE", StatusColorPolicy.EvaluateRule(r, 49.99, false), MetricStates.Safe);
+        CheckState("正向 50.00 WARN", StatusColorPolicy.EvaluateRule(r, 50.00, false), MetricStates.Warn);
+        CheckState("正向 79.99 WARN", StatusColorPolicy.EvaluateRule(r, 79.99, false), MetricStates.Warn);
+        CheckState("正向 80.00 CRIT", StatusColorPolicy.EvaluateRule(r, 80.00, false), MetricStates.Crit);
+
+        // 反向判定要求 Crit < Warn（越低越坏），因此换一组阈值
+        var rr = new ValueRange { Warn = 50, Crit = 20, Enabled = true };
+        CheckState("反向 50.01 SAFE", StatusColorPolicy.EvaluateRule(rr, 50.01, true), MetricStates.Safe);
+        CheckState("反向 50.00 WARN", StatusColorPolicy.EvaluateRule(rr, 50.00, true), MetricStates.Warn);
+        CheckState("反向 30.00 WARN", StatusColorPolicy.EvaluateRule(rr, 30.00, true), MetricStates.Warn);
+        CheckState("反向 20.01 WARN", StatusColorPolicy.EvaluateRule(rr, 20.01, true), MetricStates.Warn);
+        CheckState("反向 20.00 CRIT", StatusColorPolicy.EvaluateRule(rr, 20.00, true), MetricStates.Crit);
+        CheckState("反向 0 CRIT", StatusColorPolicy.EvaluateRule(rr, 0, true), MetricStates.Crit);
+
+        // 反向阈值配反了（Crit > Warn，用户误填）时的实际行为：先判 Crit 再判 Warn，
+        // 结果是「低于 Crit 才红、否则一律黄」。这里固化该行为，避免日后静默改变语义。
+        // 反向阈值被填反（Crit > Warn）：先判 Crit，于是「<=50 一律红，>50 一律正常」，黄档失效。
+        var misconfigured = new ValueRange { Warn = 20, Crit = 50, Enabled = true };
+        CheckState("反向阈值填反：60 SAFE（>Crit）", StatusColorPolicy.EvaluateRule(misconfigured, 60, true), MetricStates.Safe);
+        CheckState("反向阈值填反：50 CRIT（<=Crit）", StatusColorPolicy.EvaluateRule(misconfigured, 50, true), MetricStates.Crit);
+        CheckState("反向阈值填反：30 CRIT（<=Crit）", StatusColorPolicy.EvaluateRule(misconfigured, 30, true), MetricStates.Crit);
+
+        // Warn == Crit（功耗/转速的「直接变红、没有黄档」用法）
+        var noWarn = new ValueRange { Warn = 100, Crit = 100, Enabled = true };
+        CheckState("Warn=Crit 99.9 SAFE", StatusColorPolicy.EvaluateRule(noWarn, 99.9, false), MetricStates.Safe);
+        CheckState("Warn=Crit 100 CRIT", StatusColorPolicy.EvaluateRule(noWarn, 100, false), MetricStates.Crit);
+    }
+
+    // ---------------------------------------------------------------------
+    // 10. 单项覆盖合并：null 字段回落到类别默认，空覆盖不分配新对象
+    // ---------------------------------------------------------------------
+    private static void TestMerge()
+    {
+        var cat = new ValueRange { Warn = 95, Crit = 100, Enabled = true };
+
+        // 无覆盖 → 原样返回，不分配
+        var same = StatusColorPolicy.Merge(cat, null);
+        Check("无覆盖时返回类别对象本身", ReferenceEquals(same, cat));
+
+        // 空覆盖 → 同样原样返回
+        var empty = new StatusColorRule();
+        Check("空覆盖时返回类别对象本身", ReferenceEquals(StatusColorPolicy.Merge(cat, empty), cat));
+        Check("空规则 IsEmpty", empty.IsEmpty);
+
+        // 只覆盖 Warn
+        var m1 = StatusColorPolicy.Merge(cat, new StatusColorRule { Warn = 70 });
+        CheckDouble("只覆盖 Warn → Warn=70", m1.Warn, 70);
+        CheckDouble("只覆盖 Warn → Crit 跟类别=100", m1.Crit, 100);
+        Check("只覆盖 Warn → Enabled 跟类别", m1.Enabled);
+
+        // 只覆盖 Enabled=false
+        var m2 = StatusColorPolicy.Merge(cat, new StatusColorRule { Enabled = false });
+        CheckDouble("只覆盖 Enabled → Warn 跟类别", m2.Warn, 95);
+        Check("只覆盖 Enabled → Enabled=false", m2.Enabled == false);
+
+        // 全字段覆盖
+        var m3 = StatusColorPolicy.Merge(cat, new StatusColorRule { Warn = 40, Crit = 60, Enabled = false });
+        CheckDouble("全覆盖 Warn=40", m3.Warn, 40);
+        CheckDouble("全覆盖 Crit=60", m3.Crit, 60);
+        Check("全覆盖 Enabled=false", m3.Enabled == false);
+
+        // 合并结果可直接判定，且不污染类别默认
+        var m4 = StatusColorPolicy.Merge(cat, new StatusColorRule { Warn = 10, Crit = 20 });
+        CheckState("单项覆盖后 15 → WARN", StatusColorPolicy.EvaluateRule(m4, 15, false), MetricStates.Warn);
+        CheckDouble("类别默认未被覆盖污染 Warn 仍 95", cat.Warn, 95);
+        CheckDouble("类别默认未被覆盖污染 Crit 仍 100", cat.Crit, 100);
+
+        // 覆盖值可以比类别更宽松（用户想「CPU 功耗超过 30% 就变色」）
+        var m5 = StatusColorPolicy.Merge(new ThresholdsSet().Power, new StatusColorRule { Warn = 30, Crit = 50 });
+        CheckState("自定义更宽松阈值：40 → WARN", StatusColorPolicy.EvaluateRule(m5, 40, false), MetricStates.Warn);
+        CheckState("自定义更宽松阈值：60 → CRIT", StatusColorPolicy.EvaluateRule(m5, 60, false), MetricStates.Crit);
+
+        // 类别为 null 时不炸
+        var m6 = StatusColorPolicy.Merge(null, new StatusColorRule { Warn = 5 });
+        CheckDouble("类别 null 时用兜底对象 + 覆盖 Warn=5", m6.Warn, 5);
+
+        // 只有颜色、没有阈值改动 → 仍然返回合并对象（颜色由 ResolveColor 单独读）
+        var colorOnly = new StatusColorRule { NormalColor = "#10B981" };
+        Check("只有颜色不算空", !colorOnly.IsEmpty);
+        Check("只有颜色时阈值仍跟类别",
+              StatusColorPolicy.Merge(cat, colorOnly).Warn == 95);
+    }
+
+    // ---------------------------------------------------------------------
+    // 11. Normalize：类别被写成 null 时补回默认，避免「全变红」
+    // ---------------------------------------------------------------------
+    private static void TestNormalize()
+    {
+        var th = new ThresholdsSet
+        {
+            Power = null!,
+            Freq = null!,
+            BatVoltage = null!,
+            Fps = null!
+        };
+
+        StatusColorPolicy.Normalize(th);
+
+        Check("Normalize 补回 Power", th.Power != null);
+        Check("Normalize 补回 Freq", th.Freq != null);
+        Check("Normalize 补回 BatVoltage", th.BatVoltage != null);
+        Check("Normalize 补回 Fps", th.Fps != null);
+
+        var power = th.Power!;
+        var batV = th.BatVoltage!;
+        var freq = th.Freq!;
+        CheckDouble("Normalize 后 Power.Warn 是默认 95", power.Warn, 95);
+        CheckDouble("Normalize 后 BatVoltage.Crit 是默认 11.2", batV.Crit, 11.2);
+        Check("Normalize 后 Freq 仍默认禁用", freq.Enabled == false);
+
+        // 关键回归：补回后功耗 0.5% 不该因为 Warn=Crit=0 而变红
+        CheckState("Normalize 后功耗 0.5% SAFE（不会全变红）",
+                   StatusColorPolicy.EvaluateRule(power, 0.5, false), MetricStates.Safe);
+
+        // 传入 null 不抛异常
+        StatusColorPolicy.Normalize(null);
+        Check("Normalize(null) 不抛异常", true);
+
+        // 已有值不被覆盖
+        var kept = new ThresholdsSet { Power = new ValueRange { Warn = 11, Crit = 22, Enabled = false } };
+        StatusColorPolicy.Normalize(kept);
+        CheckDouble("Normalize 保留用户已填的 Warn=11", kept.Power.Warn, 11);
+        Check("Normalize 保留用户已填的 Enabled=false", kept.Power.Enabled == false);
+    }
+
+    // ---------------------------------------------------------------------
+    // 12. 向后兼容：老 settings.json 没有 Enabled / 没有新类别
+    // ---------------------------------------------------------------------
+    private static void TestJsonBackwardCompat()
+    {
+        // 完全空对象：所有类别走属性初始化值
+        var emptyJson = JsonSerializer.Deserialize<ThresholdsSet>("{}");
+        Check("空 JSON 反序列化成功", emptyJson != null);
+        if (emptyJson == null) return;
+
+        Check("空 JSON：Load.Enabled 默认 true", emptyJson.Load.Enabled);
+        Check("空 JSON：Freq 默认禁用", emptyJson.Freq.Enabled == false);
+        CheckDouble("空 JSON：Power.Crit 默认 100", emptyJson.Power.Crit, 100);
+        CheckDouble("空 JSON：BatVoltage.Warn 默认 11.7", emptyJson.BatVoltage.Warn, 11.7);
+
+        // 老配置：只有 8 个老键、且 ValueRange 里没有 Enabled 字段
+        const string legacy = @"{
+            ""Load"":  { ""Warn"": 60, ""Crit"": 85 },
+            ""Temp"":  { ""Warn"": 50, ""Crit"": 70 },
+            ""DiskIOMB"": { ""Warn"": 2, ""Crit"": 8 },
+            ""Fps"":   { ""Warn"": 45, ""Crit"": 30 }
+        }";
+        var old = JsonSerializer.Deserialize<ThresholdsSet>(legacy);
+        Check("老 JSON 反序列化成功", old != null);
+        if (old == null) return;
+
+        Check("老 JSON：缺失的 Enabled 保持 true", old.Load.Enabled);
+        Check("老 JSON：Fps 的 Enabled 保持 true", old.Fps.Enabled);
+        CheckDouble("老 JSON：Load.Warn 保留用户值 60", old.Load.Warn, 60);
+        CheckDouble("老 JSON：Fps.Crit 保留用户值 30", old.Fps.Crit, 30);
+
+        // 老配置里完全没有新类别 → 自动获得默认值
+        Check("老 JSON：没有 Freq 时补默认（禁用）", old.Freq.Enabled == false);
+        CheckDouble("老 JSON：没有 Power 时补默认 95/100", old.Power.Crit, 100);
+        CheckDouble("老 JSON：没有 BatVoltage 时补默认 11.7", old.BatVoltage.Warn, 11.7);
+
+        // 判定行为与老版本一致：负载 85 仍判红
+        CheckState("老配置 Load 85 CRIT", StatusColorPolicy.EvaluateRule(old.Load, 85, false), MetricStates.Crit);
+        CheckState("老配置 Load 60 WARN", StatusColorPolicy.EvaluateRule(old.Load, 60, false), MetricStates.Warn);
+        CheckState("老配置 Load 59 SAFE", StatusColorPolicy.EvaluateRule(old.Load, 59, false), MetricStates.Safe);
+
+        // 显式写 null 的类别：反序列化后就是 null，由 Normalize 兜底
+        const string nulled = @"{ ""Power"": null, ""BatVoltage"": null }";
+        var n = JsonSerializer.Deserialize<ThresholdsSet>(nulled)!;
+        Check("显式 null 反序列化后 Power 为 null", n.Power == null);
+        StatusColorPolicy.Normalize(n);
+        Check("Normalize 后 Power 非 null", n.Power != null);
+        CheckDouble("Normalize 后 Power 恢复默认 95", n.Power!.Warn, 95);
+        CheckState("Normalize 后 Power 50% 不会误判 CRIT",
+                   StatusColorPolicy.EvaluateRule(n.Power, 50, false), MetricStates.Safe);
+
+        // 单项覆盖缺字段时也要保持「跟随」
+        var rule = JsonSerializer.Deserialize<StatusColorRule>(@"{ ""Warn"": 70 }")!;
+        Check("覆盖项缺 Enabled 时是 null（= 跟随类别）", rule.Enabled == null);
+        Check("覆盖项缺 Crit 时是 null（= 跟随类别）", rule.Crit == null);
+        Check("覆盖项缺颜色时是空串", rule.NormalColor == "");
+        Check("只填 Warn 的覆盖项不算空", !rule.IsEmpty);
+        CheckDouble("覆盖项 Warn 读到 70", rule.Warn ?? -1, 70);
+
+        var fullyEmpty = JsonSerializer.Deserialize<StatusColorRule>("{}")!;
+        Check("空覆盖项反序列化后 IsEmpty", fullyEmpty.IsEmpty);
+    }
+
+    // ---------------------------------------------------------------------
+    // 13. 异常输入：null 规则、NaN、无穷大
+    // ---------------------------------------------------------------------
+    private static void TestNullAndNaN()
+    {
+        CheckState("null 规则 → SAFE", StatusColorPolicy.EvaluateRule(null, 100, false), MetricStates.Safe);
+        CheckState("NaN → SAFE", StatusColorPolicy.EvaluateRule(new ValueRange { Warn = 1, Crit = 2 }, double.NaN, false), MetricStates.Safe);
+        CheckState("NaN 反向 → SAFE", StatusColorPolicy.EvaluateRule(new ValueRange { Warn = 1, Crit = 2 }, double.NaN, true), MetricStates.Safe);
+
+        var r = new ValueRange { Warn = 1, Crit = 2, Enabled = true };
+        CheckState("+∞ → CRIT", StatusColorPolicy.EvaluateRule(r, double.PositiveInfinity, false), MetricStates.Crit);
+        CheckState("-∞ 反向 → CRIT", StatusColorPolicy.EvaluateRule(r, double.NegativeInfinity, true), MetricStates.Crit);
+
+        Check("MetricStates 常量与历史值一致（0/1/2）",
+              MetricStates.Safe == 0 && MetricStates.Warn == 1 && MetricStates.Crit == 2);
+    }
+}

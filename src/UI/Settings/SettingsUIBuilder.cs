@@ -262,6 +262,32 @@ namespace LiteMonitor.src.UI.SettingsPage
         }
 
         /// <summary>
+        /// Adds a Threshold Row with an [Enable] checkbox on the left.
+        /// Unchecked means "this category never changes color"; the numbers are kept as-is.
+        /// </summary>
+        public static LiteThresholdRow AddThreshold(this LiteSettingsGroup group, SettingsPageBase page, string title, string unit, ValueRange range, string enableText)
+        {
+            var row = new LiteThresholdRow(page, title, unit, range, showEnable: true, enableText);
+            group.AddFullItem(row);
+            return row;
+        }
+
+        /// <summary>
+        /// Adds one "per-item override" row: name + tri-state + optional warn/crit + three color pickers.
+        /// apply receives null when the whole row is back to "follow category", so the caller can drop the key.
+        /// </summary>
+        public static LiteStatusOverrideRow AddStatusOverride(this LiteSettingsGroup group, string displayName,
+            StatusColorRule? initial, Action<StatusColorRule?> apply,
+            string followText, string onText, string offText,
+            string normalTip, string warnTip, string critTip)
+        {
+            var row = new LiteStatusOverrideRow(displayName, initial, apply,
+                followText, onText, offText, normalTip, warnTip, critTip);
+            group.AddFullItem(row);
+            return row;
+        }
+
+        /// <summary>
         /// Adds a Hint/Note Row
         /// </summary>
         public static LiteHintRow AddHint(this LiteSettingsGroup group, string text, int indent = 0)

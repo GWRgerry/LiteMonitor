@@ -30,6 +30,10 @@ namespace LiteMonitor.src.UI.SettingsPage
         private Label _lblColUnit;
         private Label _lblCol3; 
         private Label _lblCol4; 
+        // 任务栏页才有：给「换列」勾选框一个列头，否则单字符方框看不出是干什么的。
+        // 声明为可空：它在 InitHeader() 里创建，构造函数体看不出已赋值（其它列头沿用同一写法，
+        // 会各自产生一条 CS8618），这里不再往基线警告里添新的一条，用前判空即可。
+        private Label? _lblColBreak;
 
         private List<MonitorItemConfig> _workingList;
 
@@ -114,7 +118,9 @@ namespace LiteMonitor.src.UI.SettingsPage
             _lblCol1 = CreateHeaderLabel(); _lblCol2 = CreateHeaderLabel();
             _lblColUnit = CreateHeaderLabel(); 
             _lblCol3 = CreateHeaderLabel(); _lblCol4 = CreateHeaderLabel();
-            _headerPanel.Controls.AddRange(new Control[] { _lblCol1, _lblCol2, _lblColUnit, _lblCol3, _lblCol4 });
+            _lblColBreak = CreateHeaderLabel();
+            _headerPanel.Controls.AddRange(new Control[] { _lblCol1, _lblCol2, _lblColUnit, _lblCol3, _lblCol4, _lblColBreak });
+            _lblColBreak.Visible = false; // 默认隐藏：只有切到任务栏页才显示
 
             this.Controls.Add(_headerPanel);
             this.Controls.Add(_tabPanel);
@@ -260,13 +266,11 @@ namespace LiteMonitor.src.UI.SettingsPage
                     if (control is GroupBlock block)
                     {
                         block.Header.MoveUp -= GroupHeader_MoveUp; block.Header.MoveDown -= GroupHeader_MoveDown;
-                        foreach (var row in block.RowsPanel.Controls.OfType<MonitorItemRow>()) { row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown; row.BreakChanged -= Row_BreakChanged; row.TaskbarVisibilityChanged -= Row_TaskbarVisibilityChanged; }
+                        foreach (var row in block.RowsPanel.Controls.OfType<MonitorItemRow>()) { row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown; }
                     }
                     else if (control is MonitorItemRow row)
                     {
                         row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown;
-                        row.BreakChanged -= Row_BreakChanged;
-                        row.TaskbarVisibilityChanged -= Row_TaskbarVisibilityChanged;
                     }
                     _container.Controls.RemoveAt(i);
                     control.Dispose();
@@ -289,14 +293,10 @@ namespace LiteMonitor.src.UI.SettingsPage
                     if (_chkOnlyVisible.Checked)
                         items = items.Where(x => x.VisibleInTaskbar).ToList();
 
-                    // [新增] 任务栏双行分列：分组线在行建好之后统一由 RefreshTaskbarPairing 计算。
-                    // 规则只算「已勾选任务栏显示」的项，未勾选项不参与配对、也不画线。
                     for (int i = items.Count - 1; i >= 0; i--)
                     {
                         var row = new MonitorItemRow(items[i], true);
                         row.MoveUp += Row_MoveUp; row.MoveDown += Row_MoveDown;
-                        row.BreakChanged += Row_BreakChanged;
-                        row.TaskbarVisibilityChanged += Row_TaskbarVisibilityChanged;
                         controlsToAdd.Add(row);
                     }
                 }
@@ -313,9 +313,6 @@ namespace LiteMonitor.src.UI.SettingsPage
                 }
                 
                 _container.Controls.AddRange(controlsToAdd.ToArray());
-
-                // 行都进了容器，按实时勾选状态算一次分组线（任务栏页才有行，其它页自动跳过）
-                RefreshTaskbarPairing();
 
             // 底部提示文案
             var bottomLabel = new Label 
@@ -395,6 +392,14 @@ namespace LiteMonitor.src.UI.SettingsPage
 
             _lblCol4.Text = LanguageManager.T("Menu.sort");
             _lblCol4.Location = new Point(MonitorLayout.X_COL4 + offset, y);
+
+            // 「换列」列头只在任务栏页出现（主面板没有这一列）
+            if (_lblColBreak != null)
+            {
+                _lblColBreak.Text = LanguageManager.T("Menu.TaskbarBreak");
+                _lblColBreak.Location = new Point(MonitorLayout.X_COL_BREAK + offset, y);
+                _lblColBreak.Visible = _isTaskbarTab;
+            }
         }
 
         private GroupBlock CreateGroupBlock(string groupKey, List<MonitorItemConfig> items)
@@ -428,40 +433,6 @@ namespace LiteMonitor.src.UI.SettingsPage
         private void GroupHeader_MoveDown(object sender, EventArgs e) { if (sender is MonitorGroupHeader h && h.Tag is GroupBlock b) MoveControl(b, 1); }
         private void Row_MoveUp(object sender, EventArgs e) { if (sender is Control r) MoveControl(r, -1); }
 
-        // [新增] 用户切换某行的「换列」后，重算整个任务栏列表的分组线
-        private void Row_BreakChanged(object? sender, EventArgs e) => RefreshTaskbarPairing();
-
-        // [新增] 勾选/取消「任务栏」也要立刻重算：未勾选项不参与分组、不画线
-        private void Row_TaskbarVisibilityChanged(object? sender, EventArgs e) => RefreshTaskbarPairing();
-
-        /// <summary>
-        /// 按「已勾选任务栏显示」的项重算分组线。未勾选的行既不参与两两配对，
-        /// 也不画任何分割线——与 UIController.BuildColumnsCore 的筛选口径保持一致。
-        /// 列表在控件集合里是倒序（Dock=Top），这里统一 Reverse 回视觉顺序。
-        /// </summary>
-        private void RefreshTaskbarPairing()
-        {
-            var rows = _container.Controls.Cast<Control>().Reverse().OfType<MonitorItemRow>().ToList();
-            if (rows.Count == 0) return;
-
-            var keys = rows.Select(r => r.Config.Key).ToList();
-            var breaks = rows.Select(r => r.Config.TaskbarBreakAfter).ToList();
-            // 以控件上的实时勾选状态为准：用户可能刚刚改了勾选还没保存
-            var visible = rows.Select(r => r.IsTaskbarChecked).ToList();
-
-            var packedCol = TaskbarPairing.BuildColumnIndex(
-                keys.Where((_, i) => visible[i]).ToList(),
-                breaks.Where((_, i) => visible[i]).ToList());
-            var packedLast = TaskbarPairing.BuildColumnLastFlags(packedCol);
-            var packedHalf = TaskbarPairing.BuildHalfTopFlags(packedCol,
-                breaks.Where((_, i) => visible[i]).ToList());
-
-            var lastFlags = TaskbarPairing.ExpandFlags(packedLast, visible, rows.Count);
-            var halfTop = TaskbarPairing.ExpandFlags(packedHalf, visible, rows.Count);
-
-            for (int i = 0; i < rows.Count; i++)
-                rows[i].SetPairing(lastFlags[i], halfTop[i], visible[i]);
-        }
         private void Row_MoveDown(object sender, EventArgs e) { if (sender is Control r) MoveControl(r, 1); }
         
         private void MoveControl(Control c, int dir)
