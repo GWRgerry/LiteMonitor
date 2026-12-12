@@ -297,6 +297,26 @@
     "WebCardStyle": "웹 카드 스타일",
     "WebCardClassic": "링 + 값 행",
     "WebCardChart": "이력 그래프 + 지표 행",
-    "WebFollowTheme": "웹 색상을 데스크톱 테마와 동기화"
+    "WebFollowTheme": "웹 색상을 데스크톱 테마와 동기화",
+    "TaskbarColorsLightSet": "밝은 테마용 색상",
+    "TaskbarColorsDarkSet": "어두운 테마용 색상",
+    "BackgroundColorDark": "텍스트 배경색(어두움)",
+    "LabelColorDark": "항목 이름(어두움)",
+    "ValueSafeColorDark": "정상 값(어두움)",
+    "ValueWarnColorDark": "경고 값(어두움)",
+    "ValueCritColorDark": "위험 값(어두움)",
+    "TaskbarPreviewOther": "다른 색상 미리보기",
+    "TaskbarPreviewOtherTip": "미리보기만 하며 저장되지 않습니다. 확인/적용 후 원래대로 돌아갑니다.",
+    "ThemeMode": "테마 모드",
+    "ThemeModeFixed": "고정 테마",
+    "ThemeModeFollow": "시스템 따르기",
+    "ThemeDark": "어두운 시스템에서",
+    "ThemeLight": "밝은 시스템에서",
+    "ThemeFollowTip": "시스템을 따르면 밝기 변경 시 테마가 자동으로 바뀝니다. 두 항목에서 사용할 테마를 지정합니다.",
+    "UiFollowTheme": "설정 창과 메뉴도 테마 따르기",
+    "UiFollowThemeTip": "끄면 설정 창은 기존의 밝은 화면으로 돌아갑니다.",
+    "MultiDeviceEnabled": "여러 GPU / NIC / 디스크 표시",
+    "MultiDeviceMaxExtra": "종류별 최대 추가 수",
+    "MultiDeviceTip": "두 번째 이후 장치는 GPU2 / NET2 / DISK2 항목으로 추가되며 기본은 숨김입니다. '표시 항목'에서 켜세요. 작업 표시줄에는 표시되지 않습니다."
   }
 }

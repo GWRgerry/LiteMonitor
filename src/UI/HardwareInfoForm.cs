@@ -26,22 +26,27 @@ namespace LiteMonitor.src.UI
             this.Text = T("LiteMonitor - Hardware Info", "LiteMonitor - 系统硬件详情");
             this.Size = new Size(UIUtils.S(600), UIUtils.S(750)); // 稍微加宽一点
             this.StartPosition = FormStartPosition.CenterScreen;
-            this.BackColor = Color.White;
+            // 跟随主程序主题：先刷新一次配色，再给窗体和控件上色
+            UIColors.ApplyForSettings(_settings);
+            this.BackColor = UIColors.CardBg;
+            this.ForeColor = UIColors.TextMain;
             this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
             // 搜索栏
-            var pnlToolbar = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(40), Padding = new Padding(10), BackColor = Color.WhiteSmoke };
-            _searchInput = new TextBox { 
+            var pnlToolbar = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(40), Padding = new Padding(10), BackColor = UIColors.IsLight ? Color.WhiteSmoke : UIColors.GroupHeader };
+            _searchInput = new TextBox {
                 Dock = DockStyle.Fill, 
                 BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Microsoft YaHei UI", 9f), 
+                BackColor = UIColors.CardBg,
+                ForeColor = UIColors.TextMain,
                 PlaceholderText = T("Search sensor name...", "搜索传感器名称...") 
             };
             _searchInput.TextChanged += (s, e) => RebuildTree(_searchInput.Text.Trim());
             pnlToolbar.Controls.Add(_searchInput);
 
             // 表头
-            _headerPanel = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(24), BackColor = Color.FromArgb(250, 250, 250) };
+            _headerPanel = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(24), BackColor = UIColors.IsLight ? Color.FromArgb(250, 250, 250) : UIColors.GroupHeader };
             _headerPanel.Paint += HeaderPanel_Paint;
             _headerPanel.Resize += (s, e) => _headerPanel.Invalidate();
 
@@ -79,6 +84,9 @@ namespace LiteMonitor.src.UI
                 itemCopyVal.Visible = isSensor;
             };
 
+            // 深色主题下让右键菜单也跟随主题
+            LiteMenuRenderer.Apply(cms);
+
             _tree.ContextMenuStrip = cms;
 
             this.Controls.Add(_tree);
@@ -114,7 +122,7 @@ namespace LiteMonitor.src.UI
             int w = _headerPanel.ClientSize.Width; 
 
             // 1. 绘制底部分割线
-            using (var pen = new Pen(Color.FromArgb(230, 230, 230)))
+            using (var pen = new Pen(UIColors.IsLight ? Color.FromArgb(230, 230, 230) : UIColors.Border))
                 g.DrawLine(pen, 0, _headerPanel.Height - 1, w, _headerPanel.Height - 1);
 
             var font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold); 
@@ -139,17 +147,17 @@ namespace LiteMonitor.src.UI
             // 2. 绘制 "Sensor" (左侧)
             // 使用 Rectangle 而不是 Point，并垂直居中，防止位置跑偏
             Rectangle titleRect = new Rectangle(30, 0, xValueLeft - 10, _headerPanel.Height);
-            TextRenderer.DrawText(g, " " + T("Sensor", "硬件 > 传感器"), font, titleRect, Color.FromArgb(80, 80, 80), 
+            TextRenderer.DrawText(g, " " + T("Sensor", "硬件 > 传感器"), font, titleRect, UIColors.IsLight ? Color.FromArgb(80, 80, 80) : UIColors.TextSub, 
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
 
             // 3. 绘制 "Max"
             Rectangle maxRect = new Rectangle(xMaxLeft, 0, colMaxW, _headerPanel.Height);
-            TextRenderer.DrawText(g, T("Max", "最大记录"), font, maxRect, Color.FromArgb(80, 80, 80), 
+            TextRenderer.DrawText(g, T("Max", "最大记录"), font, maxRect, UIColors.IsLight ? Color.FromArgb(80, 80, 80) : UIColors.TextSub, 
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
 
             // 4. 绘制 "Value"
             Rectangle valRect = new Rectangle(xValueLeft, 0, colValW, _headerPanel.Height);
-            TextRenderer.DrawText(g, T("Value", "数值"), font, valRect, Color.FromArgb(80, 80, 80), 
+            TextRenderer.DrawText(g, T("Value", "数值"), font, valRect, UIColors.IsLight ? Color.FromArgb(80, 80, 80) : UIColors.TextSub, 
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
             
             font.Dispose();

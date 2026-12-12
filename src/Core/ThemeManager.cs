@@ -308,6 +308,71 @@ namespace LiteMonitor.src.Core
             }
         }
 
+        /// <summary>跟随系统模式下的深色兜底主题名（resources/themes 里始终存在）。</summary>
+        public const string DefaultDarkSkin = "DarkFlat_Classic";
+
+        /// <summary>
+        /// 计算「当前实际应该应用哪个主题名」（上游 #667 第 3 条）。
+        ///
+        /// - cfg 为空：返回 Current 的主题名（找不到对应文件时退回 <see cref="DefaultDarkSkin"/>）。
+        /// - SkinMode == "follow"：按 Windows 深浅色取 SkinLight / SkinDark；
+        ///   该名字不在可用主题列表里时退回 cfg.Skin（用户手填了不存在的主题名也不至于打不开）。
+        /// - 其余情况（含 "fixed"）：返回 cfg.Skin。
+        /// </summary>
+        public static string ResolveActiveSkin(Settings? cfg)
+        {
+            if (cfg == null)
+            {
+                // 没有配置时不要瞎猜：优先用已经加载着的主题名，其次才是默认深色
+                string currentName = Current?.Name ?? "";
+                if (!string.IsNullOrWhiteSpace(currentName) && IsThemeAvailable(currentName))
+                    return currentName;
+                return DefaultDarkSkin;
+            }
+
+            if (IsFollowSystem(cfg))
+            {
+                string wanted = SystemThemeProbe.IsLightTheme() ? cfg.SkinLight : cfg.SkinDark;
+                if (!string.IsNullOrWhiteSpace(wanted) && IsThemeAvailable(wanted))
+                    return wanted;
+
+                // 跟随目标不可用：优先留在用户原来的固定主题上
+                if (!string.IsNullOrWhiteSpace(cfg.Skin) && IsThemeAvailable(cfg.Skin))
+                    return cfg.Skin;
+
+                return DefaultDarkSkin;
+            }
+
+            return string.IsNullOrWhiteSpace(cfg.Skin) ? DefaultDarkSkin : cfg.Skin;
+        }
+
+        /// <summary>配置是否处于「跟随系统」模式（大小写不敏感，空值视为 fixed）。</summary>
+        public static bool IsFollowSystem(Settings? cfg)
+        {
+            return cfg != null &&
+                   string.Equals(cfg.SkinMode, "follow", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>指定主题名在 resources/themes 里是否存在（大小写不敏感）。</summary>
+        public static bool IsThemeAvailable(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return false;
+            foreach (var n in GetAvailableThemes())
+            {
+                if (string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 系统深浅色是否刚刚发生变化（转调 <see cref="SystemThemeProbe.ConsumeChanged"/>）。
+        /// 由 UIController 的刷新定时器低频采样，只有在 SkinMode == "follow" 时才真正切主题。
+        /// </summary>
+        public static bool SystemThemeChanged()
+        {
+            return SystemThemeProbe.ConsumeChanged();
+        }
+
         /// <summary>
         /// 加载指定主题：读取 JSON → 反序列化 → 构建字体 → 设置 Current。
         /// </summary>

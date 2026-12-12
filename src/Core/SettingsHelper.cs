@@ -225,6 +225,82 @@ namespace LiteMonitor
                 new MonitorItemConfig { Key = "DATA.DayUp",  SortIndex = 801, VisibleInPanel = true },
                 new MonitorItemConfig { Key = "DATA.DayDown",SortIndex = 802, VisibleInPanel = true },
             };
+
+            // [多设备] 第 2 台及以后的显卡/网卡/硬盘：预登记 4 台（GPU2..GPU5 / NET2..NET5 / DISK2..DISK5），
+            // 全部默认隐藏（面板与任务栏都不显示），用户需要时在设置页勾选。
+            // 这些键必须进 GetStandardKeys() 白名单，否则 InternAllStrings 会把它们当孤儿删掉。
+            //
+            // 插入位置紧跟各自的同类项：CheckAndAppendMissingItems 会用「前一个邻居」做锚点，
+            // 若统一追加到队尾，老用户升级后 GPU2 组会被插到 DATA.* 之后。
+            InsertMultiDeviceItems(settings.MonitorItems, "GPU.VRAM");
+            InsertMultiDeviceItems(settings.MonitorItems, "DISK.Write");
+            InsertMultiDeviceItems(settings.MonitorItems, "NET.Down");
+        }
+
+        /// <summary>
+        /// [多设备] 把某一类额外设备的预登记项插入到锚点键之后。
+        /// </summary>
+        private static void InsertMultiDeviceItems(List<MonitorItemConfig> items, string anchorKey)
+        {
+            int anchor = items.FindIndex(x => x.Key.Equals(anchorKey, StringComparison.OrdinalIgnoreCase));
+            if (anchor < 0) return;
+
+            string category = anchorKey.Substring(0, anchorKey.IndexOf('.'));
+            var block = BuildMultiDeviceItems(category);
+            if (block.Count == 0) return;
+
+            items.InsertRange(anchor + 1, block);
+        }
+
+        /// <summary>
+        /// [多设备] 生成某一类设备（GPU / NET / DISK）第 2..5 台的默认监控项。
+        ///
+        /// 默认全部隐藏：VisibleInPanel=false、VisibleInTaskbar=false。
+        /// 任务栏一律不显示这类项（只在主面板与网页端显示）。
+        /// 排序值紧跟各自的首选设备（基础 SortIndex + 设备序号 * 10）。
+        /// </summary>
+        private static List<MonitorItemConfig> BuildMultiDeviceItems(string category)
+        {
+            // 每类预登记的设备台数（第 2 台到第 5 台），与 MultiDeviceMaxExtra 默认值 4 对齐
+            const int presetExtras = 4;
+
+            // 各类设备要预登记的键（与首选设备的键一一对应）
+            string[] baseKeys;
+            switch (category)
+            {
+                case "GPU": baseKeys = new[] { "GPU.Load", "GPU.Temp", "GPU.Clock", "GPU.Power", "GPU.Fan", "GPU.VRAM" }; break;
+                case "NET": baseKeys = new[] { "NET.Up", "NET.Down" }; break;
+                case "DISK": baseKeys = new[] { "DISK.Read", "DISK.Write", "DISK.Temp" }; break;
+                default: return new List<MonitorItemConfig>();
+            }
+
+            var list = new List<MonitorItemConfig>(presetExtras * baseKeys.Length);
+
+            for (int i = 1; i <= presetExtras; i++)
+            {
+                string prefix = MultiDeviceKeys.DevicePrefix(category, i);
+                foreach (var baseKey in baseKeys)
+                {
+                    int dot = baseKey.IndexOf('.');
+                    if (dot <= 0) continue;
+
+                    string suffix = baseKey.Substring(dot + 1);
+                    int sortIndex = MultiDeviceKeys.KeySortIndex(baseKey, i);
+
+                    list.Add(new MonitorItemConfig
+                    {
+                        Key = prefix + "." + suffix,
+                        SortIndex = sortIndex,
+                        // 默认隐藏是验收点：面板与任务栏都不显示
+                        VisibleInPanel = false,
+                        VisibleInTaskbar = false,
+                        // 该项不参与任务栏，序号与面板保持一致即可
+                        TaskbarSortIndex = sortIndex,
+                    });
+                }
+            }
+
+            return list;
         }
         // [Sync] 同步到语言设置
         // 作用：将配置中的组别名和监控项标签同步到语言管理器
@@ -562,6 +638,15 @@ namespace LiteMonitor
             // 总开关关闭或该项已被锁定：不学习，只用手动填写/历史值
             if (!settings.IsMaxLearningEnabled()) return;
             if (settings.IsMaxLocked(key)) return;
+
+            // [多设备] GPU2.Clock / NET2.Up / DISK2.Temp … 归一到首选设备的键，
+            // 否则额外设备的实测峰值永远学不到，进度条会因为 max 缺失恒为 0。
+            string maxKey = MultiDeviceKeys.NormalizeMaxKey(key);
+            if (!string.Equals(maxKey, key, StringComparison.OrdinalIgnoreCase))
+            {
+                if (settings.IsMaxLocked(maxKey)) return;
+                key = maxKey;
+            }
 
             bool changed = false;
             if (val <= 0 || float.IsNaN(val) || float.IsInfinity(val)) return;

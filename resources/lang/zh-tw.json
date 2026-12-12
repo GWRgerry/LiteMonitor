@@ -295,6 +295,26 @@
     "WebCardStyle": "網頁卡片樣式",
     "WebCardClassic": "圓環 + 數值列",
     "WebCardChart": "歷史曲線 + 指標列",
-    "WebFollowTheme": "網頁配色跟隨主程式主題"
+    "WebFollowTheme": "網頁配色跟隨主程式主題",
+    "TaskbarColorsLightSet": "淺色系統下的配色",
+    "TaskbarColorsDarkSet": "深色系統下的配色",
+    "BackgroundColorDark": "字體背景色（深色）",
+    "LabelColorDark": "監控項名稱（深色）",
+    "ValueSafeColorDark": "正常數值（深色）",
+    "ValueWarnColorDark": "告警數值（深色）",
+    "ValueCritColorDark": "嚴重數值（深色）",
+    "TaskbarPreviewOther": "預覽另一套配色",
+    "TaskbarPreviewOtherTip": "⚠️只是臨時預覽另一套顏色，不會儲存；按「確定/套用」後自動復位。",
+    "ThemeMode": "主題模式",
+    "ThemeModeFixed": "固定主題",
+    "ThemeModeFollow": "跟隨系統",
+    "ThemeDark": "深色系統用",
+    "ThemeLight": "淺色系統用",
+    "ThemeFollowTip": "⚠️選擇「跟隨系統」後，系統切換深淺色時自動換成對應主題；兩個下拉分別指定用哪個主題。",
+    "UiFollowTheme": "設定頁與選單跟隨主題",
+    "UiFollowThemeTip": "⚠️關閉後設定頁恢復舊的固定淺色外觀；深色主題下設定頁、右鍵選單、各子視窗都會變成深色。",
+    "MultiDeviceEnabled": "同時顯示多顯卡/多網卡/多硬碟",
+    "MultiDeviceMaxExtra": "每類最多額外",
+    "MultiDeviceTip": "⚠️開啟後，第二台及以後的裝置會各自生成一套監控項（GPU2、NET2、DISK2…），預設隱藏，請到「監控項顯示」頁手動勾選；工作列不顯示這些項。"
   }
 }

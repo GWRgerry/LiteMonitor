@@ -16,6 +16,11 @@ namespace LiteMonitor
         private readonly HardwareMonitor _mon;
         private readonly System.Windows.Forms.Timer _timer;
 
+        // [新增] 最近一次真正应用的主题名（用于「跟随系统」时避免重复切换）
+        private string _lastAppliedSkin = "";
+        // [新增] 系统深浅色采样累计时长（毫秒），每满 2000ms 采样一次
+        private int _systemThemePollAcc = 0;
+
         private UILayout _layout;
         private bool _layoutDirty = true;
         private bool _dragging = false;
@@ -54,7 +59,8 @@ namespace LiteMonitor
             _timer.Tick += (_, __) => Tick();
             _timer.Start();
 
-            ApplyTheme(_cfg.Skin);
+            // 启动时按当前模式选主题：SkinMode == "follow" 时直接跟随系统深浅色
+            ApplyTheme(ThemeManager.ResolveActiveSkin(_cfg));
         }
 
         public float GetCurrentDpiScale()
@@ -79,6 +85,9 @@ namespace LiteMonitor
             // 或者优化：ThemeManager.Load 内部判断是否已加载
             ThemeManager.Load(name);
             var t = ThemeManager.Current;
+
+            // 记录最近真正应用的主题名，「跟随系统」定时采样时用它判断要不要重切
+            _lastAppliedSkin = name;
 
             // 4. 安全释放旧主题的字体
             // 此时 Current 已经是新主题了，Paint 事件只会用新字体，所以释放旧的是安全的
@@ -290,6 +299,25 @@ namespace LiteMonitor
                     }
                 }
 
+                // [新增] 跟随系统深浅色：低频（≥2 秒）采样一次注册表，
+                // 变化时只在「跟随系统」模式下切主题，且与上次应用的主题不同才动，避免重复应用。
+                // 先判模式再采样：固定模式下一个注册表都不用读。
+                _systemThemePollAcc += _timer.Interval;
+                if (_systemThemePollAcc >= 2000)
+                {
+                    _systemThemePollAcc = 0;
+                    if (ThemeManager.IsFollowSystem(_cfg) && ThemeManager.SystemThemeChanged())
+                    {
+                        string followSkin = ThemeManager.ResolveActiveSkin(_cfg);
+                        if (!string.Equals(followSkin, _lastAppliedSkin, StringComparison.OrdinalIgnoreCase))
+                        {
+                            // retainData = true：系统深浅色切换时列结构与监控项都不变，
+                            // 只换配色与字体，避免整块界面重建造成闪一下
+                            ApplyTheme(followSkin, true);
+                        }
+                    }
+                }
+
                 _form.Invalidate();   
             }
             finally
@@ -469,8 +497,12 @@ namespace LiteMonitor
             var cols = new List<Column>();
 
             // 1. 筛选
+            // [多设备] 额外设备项（GPU2.* / NET2.* / DISK2.*）只在主面板与网页端显示，
+            // 任务栏一律排除：默认 VisibleInTaskbar=false 已能挡住，这里再兜一层，
+            // 避免用户在设置页误勾后任务栏被多台设备撑爆。
             var query = _cfg.MonitorItems
-                .Where(x => forTaskbar ? x.VisibleInTaskbar : x.VisibleInPanel);
+                .Where(x => forTaskbar ? (x.VisibleInTaskbar && !MultiDeviceKeys.IsMultiDeviceKey(x.Key))
+                                       : x.VisibleInPanel);
 
             // 2. 排序 (优化：先按组聚类，防止新插件跑到末尾)
             bool useTaskbarSort = forTaskbar || _cfg.HorizontalFollowsTaskbar;

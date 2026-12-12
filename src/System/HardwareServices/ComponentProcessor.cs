@@ -137,6 +137,16 @@ namespace LiteMonitor.src.SystemServices
         }
 
         /// <summary>
+        /// 取显卡键的最后一段：GPU.Clock → Clock、GPU2.Power → Power。
+        /// 用于在兼容额外显卡键的同时复用原来的 Clock/Power 判断。
+        /// </summary>
+        private static string GetGpuKeyLeaf(string key)
+        {
+            int dot = key.LastIndexOf('.');
+            return dot >= 0 && dot < key.Length - 1 ? key.Substring(dot + 1) : key;
+        }
+
+        /// <summary>
         /// 获取复合数值 (频率、功耗等带修正或过滤逻辑的数值)
         /// </summary>
         public float? GetCompositeValue(string key, Dictionary<string, ISensor> sensorCache)
@@ -184,9 +194,16 @@ namespace LiteMonitor.src.SystemServices
 
             if (key.StartsWith("GPU"))
             {
-                var gpu = _sensorMap.CachedGpu;
+                // [多显卡] GPU2.Clock / GPU3.Power … 按设备序号取对应显卡；
+                // 首选显卡（GPU.Clock / GPU.Power）仍走原来的 CachedGpu 路径，取值完全不变。
+                int deviceIndex = MultiDeviceKeys.DeviceIndexOfKey(key);
+                var gpu = deviceIndex > 0 ? _sensorMap.GetGpuByIndex(deviceIndex) : _sensorMap.CachedGpu;
                 if (gpu == null) return null;
-                if (key == "GPU.Clock")
+
+                // 键名去掉设备前缀后的部分，用于判断是 Clock 还是 Power（GPU2.Clock → Clock）
+                string leaf = GetGpuKeyLeaf(key);
+
+                if (string.Equals(leaf, "Clock", StringComparison.OrdinalIgnoreCase))
                 {
                     var s = gpu.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Clock && (SensorMap.Has(x.Name, "graphics") || SensorMap.Has(x.Name, "core") || SensorMap.Has(x.Name, "shader")));
                     if (s != null && s.Value.HasValue) 
@@ -197,7 +214,7 @@ namespace LiteMonitor.src.SystemServices
                         return val; 
                     }
                 }
-                else if (key == "GPU.Power")
+                else if (string.Equals(leaf, "Power", StringComparison.OrdinalIgnoreCase))
                 {
                     var s = gpu.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Power && (SensorMap.Has(x.Name, "package") || SensorMap.Has(x.Name, "ppt") || SensorMap.Has(x.Name, "board") || SensorMap.Has(x.Name, "core") || SensorMap.Has(x.Name, "gpu")));
                     if (s != null && s.Value.HasValue) 

@@ -54,7 +54,10 @@ namespace LiteMonitor.src.UI
             
             // ★★★ Draft 机制核心：创建深拷贝 ★★★
             _draftCfg = _cfg.DeepClone();
-            
+
+            // ★★★ 主题跟随：初始化控件前先按当前主题刷新 UIColors，保证整页配色一致 ★★★
+            UIColors.ApplyForSettings(_cfg);
+
             InitializeComponent(); 
             
             // ★★★ 关键点 1：构造时就初始化所有页面 ★★★
@@ -134,6 +137,13 @@ namespace LiteMonitor.src.UI
             pnlSidebar.BringToFront(); 
             pnlBottom.SendToBack(); 
             _pnlContent.BringToFront();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            // 取消/直接关闭时也要复位「预览另一套配色」，否则任务栏会一直停在预览态
+            TaskbarPage.RestorePreview();
+            base.OnFormClosed(e);
         }
 
         private void InitPages()

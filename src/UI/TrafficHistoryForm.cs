@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection; // 用于给 DataGridView 开缓冲
 using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Controls; // 复用 UIColors 的主题配色
 
 namespace LiteMonitor
 {
@@ -45,24 +46,31 @@ namespace LiteMonitor
         }
 
         // === 配色 ===
-        private readonly Color C_Back = Color.FromArgb(32, 32, 32);
-        private readonly Color C_Panel = Color.FromArgb(45, 45, 45);
-        private readonly Color C_GridBack = Color.FromArgb(38, 38, 38);
-        private readonly Color C_GridLine = Color.FromArgb(60, 60, 60);
-        private readonly Color C_TextMain = Color.FromArgb(230, 230, 230);
-        private readonly Color C_TextDim = Color.FromArgb(160, 160, 160);
-        private readonly Color C_Header = Color.FromArgb(50, 50, 50);
-        private readonly Color C_Accent = Color.FromArgb(0, 122, 204);
+        // 本窗体旧版是固定深色外观。
+        // UiFollowTheme 打开（UIColors.FollowTheme）时整套中性色取自 UIColors，跟随主程序主题；
+        // 关闭时回到下面这组旧的固定深色。上传/下载/高亮等数据色保持不变。
+        private static bool FollowTheme => UIColors.FollowTheme;
+        private Color C_Back => FollowTheme ? UIColors.MainBg : Color.FromArgb(32, 32, 32);
+        private Color C_Panel => FollowTheme ? UIColors.CardBg : Color.FromArgb(45, 45, 45);
+        private Color C_GridBack => FollowTheme ? UIColors.CardBg : Color.FromArgb(38, 38, 38);
+        private Color C_GridLine => FollowTheme ? UIColors.Border : Color.FromArgb(60, 60, 60);
+        private Color C_TextMain => FollowTheme ? UIColors.TextMain : Color.FromArgb(230, 230, 230);
+        private Color C_TextDim => FollowTheme ? UIColors.TextSub : Color.FromArgb(160, 160, 160);
+        private Color C_Header => FollowTheme ? UIColors.GroupHeader : Color.FromArgb(50, 50, 50);
+        private Color C_Accent => FollowTheme ? UIColors.Primary : Color.FromArgb(0, 122, 204);
 
         private readonly Color C_Up = Color.FromArgb(80, 160, 255);
         private readonly Color C_Down = Color.FromArgb(80, 220, 120);
-        private readonly Color C_BarBg = Color.FromArgb(60, 60, 60);
+        private Color C_BarBg => FollowTheme ? UIColors.Border : Color.FromArgb(60, 60, 60);
 
         private readonly Color C_Highlight = Color.FromArgb(255, 215, 0);
 
         public TrafficHistoryForm(Settings cfg)
         {
             _cfg = cfg;
+            // 先按当前设置刷新配色，下面所有 C_* 都从 UIColors 取
+            UIColors.ApplyForSettings(_cfg);
+
             // 【修改点 1】开启窗体自身的双缓冲（解决背景白屏）
             this.DoubleBuffered = true;
 
@@ -112,7 +120,7 @@ namespace LiteMonitor
                 AutoSize = false,
                 Size = new Size(1, S(80)),
                 Location = new Point(S(400), S(25)),
-                BackColor = Color.FromArgb(80, 80, 80),
+                BackColor = UIColors.Border,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left
             };
             pnlDash.Controls.Add(split);
@@ -174,15 +182,15 @@ namespace LiteMonitor
             };
 
             _grid.ColumnHeadersDefaultCellStyle.BackColor = C_Header;
-            _grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.Gainsboro;
+            _grid.ColumnHeadersDefaultCellStyle.ForeColor = FollowTheme ? UIColors.TextMain : Color.Gainsboro;
             _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Microsoft YaHei UI", 10, FontStyle.Regular);
             _grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             _grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
 
             _grid.DefaultCellStyle.BackColor = C_GridBack;
             _grid.DefaultCellStyle.ForeColor = C_TextMain;
-            _grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(70, 70, 70);
-            _grid.DefaultCellStyle.SelectionForeColor = Color.White;
+            _grid.DefaultCellStyle.SelectionBackColor = FollowTheme ? UIColors.NavSelected : Color.FromArgb(70, 70, 70);
+            _grid.DefaultCellStyle.SelectionForeColor = FollowTheme ? UIColors.TextMain : Color.White;
             _grid.DefaultCellStyle.Font = new Font("Consolas", 11);
             _grid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
             _grid.RowTemplate.Height = S(36);

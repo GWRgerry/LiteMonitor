@@ -46,6 +46,13 @@ namespace LiteMonitor.src.UI.Helpers
         // =================================================================
         // 样式与主题
         // =================================================================
+        /// <summary>
+        /// 强制重算透明键色并重新应用分层样式。
+        /// CheckTheme 开头有「深浅色没变就早退」的判断，切换「预览另一套」或系统深浅色变化后
+        /// 即使 isLight 没变、只换了自定义色那一套，也需要用它绕过该判断。
+        /// </summary>
+        public void ForceRefresh() => CheckTheme(true);
+
         public void CheckTheme(bool force = false)
         {
             bool isLight = _winHelper.IsSystemLightTheme();
@@ -54,23 +61,22 @@ namespace LiteMonitor.src.UI.Helpers
 
             if (_cfg.TaskbarCustomStyle)
             {
-                try 
+                // 自定义字体背景色统一由 TaskbarRenderer 维护：它已经按系统深浅色选出
+                // 当前该用的那一套（浅色/深色，或预览另一套），这里不再自己解析 Settings。
+                string bgHex = TaskbarRenderer.CurrentCustomBg;
+                Color customColor = TaskbarCustomColors.ParseColor(bgHex, Color.Black);
+                if (customColor.R == customColor.G && customColor.G == customColor.B)
                 {
-                    Color customColor = ColorTranslator.FromHtml(_cfg.TaskbarColorBg);
-                    if (customColor.R == customColor.G && customColor.G == customColor.B)
-                    {
-                        int r = customColor.R;
-                        int g = customColor.G;
-                        int b = customColor.B;
-                        if (b >= 255) b = 254; else b += 1;
-                        _transparentKey = Color.FromArgb(r, g, b);
-                    }
-                    else
-                    {
-                        _transparentKey = customColor;
-                    }
-                } 
-                catch { _transparentKey = Color.Black; }
+                    int r = customColor.R;
+                    int g = customColor.G;
+                    int b = customColor.B;
+                    if (b >= 255) b = 254; else b += 1;
+                    _transparentKey = Color.FromArgb(r, g, b);
+                }
+                else
+                {
+                    _transparentKey = customColor;
+                }
             }
             else
             {

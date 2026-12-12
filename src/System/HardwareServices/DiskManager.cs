@@ -17,10 +17,18 @@ namespace LiteMonitor.src.SystemServices
         // ★★★ [新增] 静态缓存：避免 DriveInfo 重复创建 ★★★
         private static readonly Dictionary<string, DriveInfo> _driveInfoCache = new();
 
+        // [多硬盘] 枚举到的全部物理盘（按枚举顺序），额外盘序号由它推导：
+        // 去掉首选盘后的第 1 个就是 DISK2。只在用户勾选了额外盘时才维护。
+        private readonly List<IHardware> _allDisks = new();
+        // 当前配置里的首选盘名称，用于在读取时把首选盘从额外盘序列里剔除
+        private string _preferredDiskName = "";
+
         public void ClearCache()
         {
             _diskLastActiveTime.Clear();
             _cachedDiskHw = null;
+            lock (_allDisks) _allDisks.Clear();
+            _preferredDiskName = "";
             // 可以选择清理 DriveInfo 缓存，也可以保留（因为它通常不变）
             _driveInfoCache.Clear();
         }
@@ -30,10 +38,17 @@ namespace LiteMonitor.src.SystemServices
         // ===========================================================
         public void ProcessUpdate(IHardware hw, Settings cfg, bool isSlowScanTick, bool needDiskBgScan)
         {
+            // [多硬盘] 先按枚举顺序登记物理盘。设备序号要靠「去掉首选盘后的第 N 个」推导，
+            // 所以首选盘本身也必须登记进来；只在用户勾选了额外盘时才维护，默认零开销。
+            RegisterDiskOrdinal(hw, cfg);
+
             // 1. 严格遵守首选磁盘锁定
             if (!string.IsNullOrEmpty(cfg.PreferredDisk) && 
                 !hw.Name.Equals(cfg.PreferredDisk, StringComparison.OrdinalIgnoreCase))
             {
+                // [多硬盘] 不是首选盘：仅当用户勾选了额外盘时才参与采集，
+                // 且完全不触碰上面的首选盘逻辑，首选盘的取值路径保持原样。
+                ProcessExtraDisk(hw, cfg, isSlowScanTick, needDiskBgScan);
                 return;
             }
 
@@ -55,6 +70,11 @@ namespace LiteMonitor.src.SystemServices
             }
             else
             {
+                // [多硬盘] 这块盘若归「额外盘」逻辑管（用户勾选了 DISK2.* 之类），
+                // 就交给它按设备序号处理，避免同一块盘被两条路径各更新一次。
+                // 未勾选任何额外盘时它返回 false，下面的原有退避逻辑完全不变。
+                if (ProcessExtraDisk(hw, cfg, isSlowScanTick, needDiskBgScan)) return;
+
                 // B. 如果是后台盘（比如你的 E 盘）：
                 if (idleMinutes > 5) shouldUpdate = false; // [💤 深睡模式]
                 else if (idleMinutes > 1) { if (needDiskBgScan) shouldUpdate = true; } // [❄️ 冷却模式]
@@ -77,6 +97,189 @@ namespace LiteMonitor.src.SystemServices
                 }
                 if (hasTraffic) _diskLastActiveTime[hw] = DateTime.Now;
             }
+        }
+
+        /// <summary>
+        /// [多硬盘] 按枚举顺序登记物理盘（含首选盘），供设备序号推导使用。
+        /// 只有用户勾选了额外盘时才维护，默认配置下不产生任何开销。
+        /// </summary>
+        private void RegisterDiskOrdinal(IHardware hw, Settings cfg)
+        {
+            try
+            {
+                if (IsVirtualDisk(hw.Name)) return;
+                if (MultiDeviceKeys.GetEnabledDeviceIndexes(cfg, "DISK").Count == 0) return;
+
+                lock (_allDisks)
+                {
+                    // 上限 = 硬上限 + 首选那一块
+                    if (_allDisks.IndexOf(hw) < 0 && _allDisks.Count < MultiDeviceKeys.MaxExtraHardLimit + 1)
+                        _allDisks.Add(hw);
+                }
+                // 首选盘名称：用户指定的优先；自动模式下用持久化的 LastAutoDisk
+                // （它就是 GetBestValue 选中的那块盘的记忆，比 _cachedDiskHw 更早可用）。
+                // 两者都没有时才退回枚举顺序第一块，避免 DISK2 短暂指到首选盘自己。
+                _preferredDiskName = !string.IsNullOrEmpty(cfg.PreferredDisk)
+                    ? cfg.PreferredDisk
+                    : (cfg.LastAutoDisk ?? "");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MultiDisk] Register {hw.Name} failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// [多硬盘] 采集额外硬盘（DISK2 / DISK3 …）。
+        ///
+        /// 只在用户勾选了对应设备序号的项时才更新硬件，未勾选的盘一律不碰，
+        /// 避免把休眠中的机械盘反复唤醒。任何异常都只跳过该盘，不影响首选盘。
+        /// 返回 true 表示这块盘由额外盘逻辑接管（调用方不要再走自己的退避更新）。
+        /// </summary>
+        private bool ProcessExtraDisk(IHardware hw, Settings cfg, bool isSlowScanTick, bool needDiskBgScan)
+        {
+            try
+            {
+                var enabled = MultiDeviceKeys.GetEnabledDeviceIndexes(cfg, "DISK");
+                if (enabled.Count == 0) return false;
+                if (IsVirtualDisk(hw.Name)) return false;
+
+                int index = ResolveDiskIndex(hw);
+                if (index <= 0) return false; // 首选盘或不在序列里：交给原有逻辑
+
+                // 用户没勾这一台设备就不更新它（但该盘已归额外盘逻辑，不再走原有退避）
+                if (!enabled.Contains(index)) return true;
+
+                if (!_diskLastActiveTime.ContainsKey(hw)) _diskLastActiveTime[hw] = DateTime.Now;
+
+                // 与首选盘一致的分级退避，只是把「当前显示盘」判定换成 isSlowScanTick
+                double idleMinutes = (DateTime.Now - _diskLastActiveTime[hw]).TotalMinutes;
+                bool shouldUpdate;
+                if (idleMinutes > 5) shouldUpdate = false;
+                else if (idleMinutes > 1) shouldUpdate = needDiskBgScan;
+                else shouldUpdate = isSlowScanTick;
+
+                if (!shouldUpdate) return true;
+
+                hw.Update();
+
+                bool hasTraffic = false;
+                foreach (var s in hw.Sensors)
+                {
+                    if (s.SensorType == SensorType.Throughput && s.Value.HasValue && s.Value.Value > 1024)
+                    {
+                        hasTraffic = true;
+                        break;
+                    }
+                }
+                if (hasTraffic) _diskLastActiveTime[hw] = DateTime.Now;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MultiDisk] Process {hw.Name} failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// [多硬盘] 推导某块盘在「额外盘」序列里的设备序号：1 表示 DISK2。
+        ///
+        /// 序列 = 枚举顺序的全部物理盘，去掉首选盘（用户指定或自动选中的那块）。
+        /// 首选盘本身返回 0（它走原有逻辑），没有首选盘时把第 1 块盘当首选。
+        /// </summary>
+        private int ResolveDiskIndex(IHardware hw)
+        {
+            lock (_allDisks)
+            {
+                if (_allDisks.Count == 0) return 0;
+
+                // 首选盘：用户指定的名称优先，其次自动选中的盘
+                IHardware? preferred = null;
+                if (!string.IsNullOrEmpty(_preferredDiskName))
+                {
+                    preferred = _allDisks.FirstOrDefault(h => h.Name.Equals(_preferredDiskName, StringComparison.OrdinalIgnoreCase));
+                }
+                preferred ??= _cachedDiskHw;
+                preferred ??= _allDisks[0];
+
+                if (ReferenceEquals(hw, preferred)) return 0;
+
+                int index = 0;
+                foreach (var disk in _allDisks)
+                {
+                    if (ReferenceEquals(disk, preferred)) continue;
+                    index++;
+                    if (ReferenceEquals(disk, hw)) return index;
+                }
+                return 0;
+            }
+        }
+
+        /// <summary>额外硬盘里要排除的虚拟/逻辑设备（与网卡的虚拟网卡判定思路一致）。</summary>
+        private static bool IsVirtualDisk(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return true;
+            return name.IndexOf("Virtual", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("Storage Spaces", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>按设备序号在枚举顺序里找额外硬盘：1 → DISK2。</summary>
+        private IHardware? FindExtraDisk(int deviceIndex)
+        {
+            lock (_allDisks)
+            {
+                if (_allDisks.Count == 0) return null;
+
+                IHardware? preferred = null;
+                if (!string.IsNullOrEmpty(_preferredDiskName))
+                {
+                    preferred = _allDisks.FirstOrDefault(h => h.Name.Equals(_preferredDiskName, StringComparison.OrdinalIgnoreCase));
+                }
+                preferred ??= _cachedDiskHw;
+                preferred ??= _allDisks[0];
+
+                int index = 0;
+                foreach (var disk in _allDisks)
+                {
+                    if (ReferenceEquals(disk, preferred)) continue;
+                    index++;
+                    if (index == deviceIndex) return disk;
+                }
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// [多硬盘] 读取额外硬盘的指标：DISK2.Read / DISK2.Write / DISK2.Temp …
+        /// 键名末尾段与首选盘同名，因此复用同一套传感器筛选规则。
+        /// </summary>
+        public float? GetExtraDiskValue(string key, Settings cfg, Dictionary<string, float> lastValidMap, object syncLock)
+        {
+            int deviceIndex = MultiDeviceKeys.DeviceIndexOfKey(key);
+            if (deviceIndex <= 0) return null;
+
+            var hw = FindExtraDisk(deviceIndex);
+            if (hw == null) return null;
+
+            string leaf = MultiDeviceKeys.LeafOfKey(key);
+            if (string.Equals(leaf, "Temp", StringComparison.OrdinalIgnoreCase))
+            {
+                var best = FindBestTempSensor(hw);
+                return best != null ? SafeRead(best, key, lastValidMap, syncLock) : null;
+            }
+
+            foreach (var s in hw.Sensors)
+            {
+                if (s.SensorType != SensorType.Throughput) continue;
+                if (string.Equals(leaf, "Read", StringComparison.OrdinalIgnoreCase) && SensorMap.Has(s.Name, "read"))
+                    return SafeRead(s, key, lastValidMap, syncLock);
+                if (string.Equals(leaf, "Write", StringComparison.OrdinalIgnoreCase) && SensorMap.Has(s.Name, "write"))
+                    return SafeRead(s, key, lastValidMap, syncLock);
+            }
+
+            // 该盘没有对应传感器：返回 null，让上层不输出该项（与网页端「无值不显示」一致）
+            return null;
         }
 
         // ===========================================================

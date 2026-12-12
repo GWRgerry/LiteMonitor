@@ -14,6 +14,8 @@ namespace LiteMonitor.src.Core
         public const int MaxListItems = 300;
         public const int MaxItemKeyLength = 64;
         public const int MaxRequestBodyBytes = 640 * 1024; // 覆盖 256 KB 模板 + JSON 转义余量
+        public const int MaxSpanKeyLength = 32;            // 跨度/曲线表的分组 id 长度上限
+        public const int MaxChartSeriesPerCard = 6;        // 单卡最多几条曲线
 
         public string Theme { get; set; } = "dark";       // dark | light | auto
         public string CardStyle { get; set; } = "classic"; // classic（圆环+数值行）| chart（左侧历史曲线 + 右侧指标行）
@@ -34,6 +36,24 @@ namespace LiteMonitor.src.Core
         public int Columns { get; set; } = 0;             // 0 = 自动，1-4
         public int FontScale { get; set; } = 100;         // 85-125
         public bool ShowGroupTitle { get; set; } = true;
+
+        // ====== 卡片网格（一个屏幕放得下）======
+        // AutoFit = true（默认）：按视口与卡片数自动算行列并缩放字号，尽量不出现滚动条；
+        // AutoFit = false：用下面 GridCols / GridRows（0 = 该方向自动），字号仍按 FontScale。
+        public bool AutoFit { get; set; } = true;
+        public int GridCols { get; set; } = 0;   // 0..8；AutoFit 关闭时生效
+        public int GridRows { get; set; } = 0;   // 0..8；AutoFit 关闭时生效
+        // 每张卡片跨几行几列：key 为分组 id（CPU / GPU / MEM / BAT / NET / DISK …），value 形如 "2x1"。
+        // 未登记的卡片按 1x1；非法值由 Normalize 丢弃。
+        public Dictionary<string, string> CardSpans { get; set; } = new Dictionary<string, string>();
+
+        // ====== 折线图（卡片内可叠多条线）======
+        // 每张卡片显示哪些曲线，key 为分组 id，value 为该组允许的曲线键列表
+        // （如 CPU -> ["CPU.Load","CPU.Power","CPU.Clock","CPU.Temp"]）。
+        // 空 = 沿用旧行为（只画该组核心指标的负载一条线）。
+        public Dictionary<string, List<string>> ChartMetrics { get; set; } = new Dictionary<string, List<string>>();
+        // 曲线数据点数（网页端自行累积），8..240。
+        public int ChartPoints { get; set; } = 60;
         public List<string> HiddenItems { get; set; } = new List<string>();
         public List<string> ItemOrder { get; set; } = new List<string>();
         public string CustomCss { get; set; } = "";
@@ -102,6 +122,17 @@ namespace LiteMonitor.src.Core
                 return false;
             }
 
+            // ====== 卡片网格 ======
+            // GridCols / GridRows：0 表示该方向交给网页端自动算，最多 8 列/8 行。
+            GridCols = Math.Clamp(GridCols, 0, 8);
+            GridRows = Math.Clamp(GridRows, 0, 8);
+            CardSpans = SanitizeCardSpans(CardSpans);
+
+            // ====== 折线图 ======
+            // 每张卡片最多 6 条曲线（再多图例放不下、线也分不清）；点数 8..240。
+            ChartMetrics = SanitizeChartMetrics(ChartMetrics);
+            ChartPoints = Math.Clamp(ChartPoints, 8, 240);
+
             HiddenItems = SanitizeKeys(HiddenItems);
             ItemOrder = SanitizeKeys(ItemOrder);
             return true;
@@ -126,6 +157,74 @@ namespace LiteMonitor.src.Core
             if (string.IsNullOrWhiteSpace(value)) return fallback;
             string v = value.Trim();
             return ColorRegex.IsMatch(v) ? v.ToLowerInvariant() : fallback;
+        }
+
+        /// <summary>
+        /// 校验跨度串：必须是「1..4 的单个数字 + 小写 x + 1..4 的单个数字」，如 2x1。
+        /// 不用正则：本工程未启用 SYSLIB1045 抑制，新增 Regex 会多一条编译警告。
+        private static bool IsValidCardSpan(string v)
+        {
+            if (v.Length != 3) return false;
+            if (v[1] != 'x') return false;
+            return v[0] >= '1' && v[0] <= '4' && v[2] >= '1' && v[2] <= '4';
+        }
+
+        /// <summary>
+        /// 清洗「每卡跨度」表：key 必须非空且不超过 32 字符，value 必须是 "{1..4}x{1..4}"。
+        /// 非法项直接丢弃（而不是回退成 1x1），这样用户清空某项时不必显式删除。
+        /// </summary>
+        private static Dictionary<string, string> SanitizeCardSpans(Dictionary<string, string>? spans)
+        {
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (spans == null) return result;
+
+            foreach (var kv in spans)
+            {
+                if (result.Count >= MaxListItems) break;
+                string key = (kv.Key ?? "").Trim();
+                if (key.Length == 0 || key.Length > MaxSpanKeyLength) continue;
+
+                string val = (kv.Value ?? "").Trim().ToLowerInvariant();
+                if (!IsValidCardSpan(val)) continue;
+
+                result[key] = val;
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 清洗「每卡曲线」表：每个列表最多 MaxChartSeriesPerCard 条，
+        /// 曲线键非空且不超过 MaxItemKeyLength，同组内去重。
+        /// </summary>
+        private static Dictionary<string, List<string>> SanitizeChartMetrics(Dictionary<string, List<string>>? metrics)
+        {
+            var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            if (metrics == null) return result;
+
+            foreach (var kv in metrics)
+            {
+                if (result.Count >= MaxListItems) break;
+                string key = (kv.Key ?? "").Trim();
+                if (key.Length == 0 || key.Length > MaxSpanKeyLength) continue;
+
+                var list = new List<string>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                if (kv.Value != null)
+                {
+                    foreach (var raw in kv.Value)
+                    {
+                        if (list.Count >= MaxChartSeriesPerCard) break;
+                        if (string.IsNullOrWhiteSpace(raw)) continue;
+                        string v = raw.Trim();
+                        if (v.Length > MaxItemKeyLength) continue;
+                        if (!seen.Add(v)) continue;
+                        list.Add(v);
+                    }
+                }
+                // 空列表也保留：语义是「这张卡不画曲线」，与「没配置」不同
+                result[key] = list;
+            }
+            return result;
         }
 
         private static List<string> SanitizeKeys(List<string>? keys)

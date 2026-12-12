@@ -297,6 +297,26 @@
     "WebCardStyle": "Стиль карточек",
     "WebCardClassic": "Кольцо + строки",
     "WebCardChart": "График + метрики",
-    "WebFollowTheme": "Цвета как в теме программы"
+    "WebFollowTheme": "Цвета как в теме программы",
+    "TaskbarColorsLightSet": "Цвета для светлой системы",
+    "TaskbarColorsDarkSet": "Цвета для тёмной системы",
+    "BackgroundColorDark": "Фон текста (тёмный)",
+    "LabelColorDark": "Название пункта (тёмный)",
+    "ValueSafeColorDark": "Обычное значение (тёмный)",
+    "ValueWarnColorDark": "Предупреждение (тёмный)",
+    "ValueCritColorDark": "Критичное значение (тёмный)",
+    "TaskbarPreviewOther": "Просмотр другого набора",
+    "TaskbarPreviewOtherTip": "Только просмотр, не сохраняется. Сбрасывается после ОК/Применить.",
+    "ThemeMode": "Режим темы",
+    "ThemeModeFixed": "Фиксированная тема",
+    "ThemeModeFollow": "Как в системе",
+    "ThemeDark": "Для тёмной системы",
+    "ThemeLight": "Для светлой системы",
+    "ThemeFollowTip": "При следовании системе тема меняется автоматически; два списка задают тему для каждого случая.",
+    "UiFollowTheme": "Настройки и меню по теме",
+    "UiFollowThemeTip": "Выкл.: настройки остаются светлыми. При тёмной теме окна и меню тёмные.",
+    "MultiDeviceEnabled": "Показывать все GPU / NIC / диски",
+    "MultiDeviceMaxExtra": "Макс. дополнительных на тип",
+    "MultiDeviceTip": "Каждое дополнительное устройство получает свои пункты (GPU2, NET2, DISK2...), скрытые по умолчанию. В панели задач их нет."
   }
 }

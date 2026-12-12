@@ -28,6 +28,37 @@ namespace LiteMonitor.src.SystemServices
         
         // 显卡硬件缓存 (用于快速定位)
         public IHardware? CachedGpu { get; private set; }
+
+        // [多显卡] 额外显卡列表（不含首选显卡），顺序即 GPU2 / GPU3 … 的设备序号。
+        // 只有用户真的勾选了 GPU2.* 之类的监控项时才会填充，默认配置下为空。
+        private List<IHardware> _extraGpus = new();
+
+        /// <summary>
+        /// 除首选显卡外的其它显卡（GPU2 / GPU3 …），未启用多显卡时为空列表。
+        /// 索引 0 对应 GPU2。
+        /// </summary>
+        public IReadOnlyList<IHardware> ExtraGpus
+        {
+            get
+            {
+                lock (_lock) return _extraGpus;
+            }
+        }
+
+        /// <summary>
+        /// 按设备序号取显卡：0 = 首选显卡，1 = GPU2，2 = GPU3 …
+        /// 取不到时返回 null（调用方据此跳过，不要抛异常）。
+        /// </summary>
+        public IHardware? GetGpuByIndex(int deviceIndex)
+        {
+            lock (_lock)
+            {
+                if (deviceIndex <= 0) return CachedGpu;
+                int i = deviceIndex - 1;
+                return i < _extraGpus.Count ? _extraGpus[i] : null;
+            }
+        }
+
         // 只有配置实际匹配到唯一显卡时才启用严格单卡刷新。
         public bool HasExplicitGpuSelection { get; private set; }
         // ★★★ [新增] 缓存总线传感器 (用于 Zen 5 频率修正) ★★★
@@ -61,6 +92,7 @@ namespace LiteMonitor.src.SystemServices
                 _map.Clear();
                 CpuCoreCache.Clear();
                 CachedGpu = null;
+                _extraGpus = new List<IHardware>();
                 HasExplicitGpuSelection = false;
                 CpuBusSpeedSensor = null;
                 // _lastSensorFingerprint = 0; // 已移除
@@ -94,7 +126,9 @@ namespace LiteMonitor.src.SystemServices
             {
                 foreach (var kv in _map)
                 {
-                    if (kv.Key.StartsWith("GPU.", StringComparison.OrdinalIgnoreCase) &&
+                    // [多显卡] 除了首选显卡的 "GPU." 前缀，也要认 GPU2. / GPU3. …
+                    string head = MultiDeviceKeys.HeadOfKey(kv.Key);
+                    if (head.StartsWith("GPU", StringComparison.OrdinalIgnoreCase) &&
                         ReferenceEquals(kv.Value.Hardware, hw))
                     {
                         return true;
@@ -125,10 +159,19 @@ namespace LiteMonitor.src.SystemServices
             IHardware? selectedGpu = HardwareScanner.FindGpuByConfig(computer, preferredGpu);
             bool shouldWarmGpuForMapping = cfg.IsAnyEnabled("GPU") || cfg.WebServerEnabled;
 
+            // [多显卡] 记录遍历到的全部显卡（按优先级顺序），供稍后映射 GPU2 / GPU3 … 使用
+            var allGpus = new List<IHardware>(capacity: 4);
+            // [多显卡] 额外显卡（不含首选），索引 0 对应 GPU2；未启用时保持空列表
+            var newExtraGpus = new List<IHardware>(capacity: 4);
+
             // 局部递归函数
-            void RegisterTo(IHardware hw)
+            // topLevel：是否为 computer.Hardware 里的顶层硬件。只有顶层显卡才算「一台显卡」——
+            // LHM 会给每张卡挂一个同 HardwareType 的 D3D 子硬件，递归时若一并计入，
+            // 单卡机器也会被当成「有 2 张显卡」，GPU2 就指向了 D3D 子设备。
+            void RegisterTo(IHardware hw, bool topLevel)
             {
                 bool isGpuHardware = HardwareScanner.IsGpuHardware(hw);
+                if (isGpuHardware && topLevel) allGpus.Add(hw);
 
                 // 用户选择的显卡仍存在时只映射指定显卡；配置失效或旧名称无法唯一定位时回退自动优先级。
                 if (isGpuHardware &&
@@ -234,13 +277,44 @@ namespace LiteMonitor.src.SystemServices
                     }
                 }
 
-                foreach (var sub in hw.SubHardware) RegisterTo(sub);
+                foreach (var sub in hw.SubHardware) RegisterTo(sub, false);
             }
 
             // 按优先级排序并注册
             var ordered = computer.Hardware.OrderBy(h => HardwareRules.GetHwPriority(h));
-            foreach (var hw in ordered) RegisterTo(hw);
+            foreach (var hw in ordered) RegisterTo(hw, true);
             
+            // ============================================
+            // [多显卡] 额外显卡映射（GPU2. / GPU3. …）
+            // ============================================
+            // 只有用户真的勾选了 GPU2.* 之类的监控项时才做，默认配置下不产生任何额外开销，
+            // 且首选显卡的 GPU.* 映射已在上面的普通映射里完成，这里绝不覆盖它们。
+            if (allGpus.Count > 1 && MultiDeviceKeys.HasEnabledExtraItems(cfg, "GPU"))
+            {
+                int extraLimit = MultiDeviceKeys.ResolveExtraCount(cfg, allGpus.Count);
+                foreach (var gpu in allGpus)
+                {
+                    if (newExtraGpus.Count >= extraLimit) break;
+                    // 跳过首选显卡（自动模式下的 newGpu / 手动选择时的 selectedGpu）
+                    if (ReferenceEquals(gpu, newGpu) || (selectedGpu != null && ReferenceEquals(gpu, selectedGpu)))
+                        continue;
+                    newExtraGpus.Add(gpu);
+                }
+
+                for (int i = 0; i < newExtraGpus.Count; i++)
+                {
+                    try
+                    {
+                        MapExtraGpu(newExtraGpus[i], i + 1, newMap, shouldWarmGpuForMapping);
+                    }
+                    catch (Exception ex)
+                    {
+                        // 额外显卡的传感器结构千奇百怪，任何异常都不应影响首选设备与其它指标
+                        System.Diagnostics.Debug.WriteLine($"[MultiGPU] Map GPU{i + 2} failed: {ex.Message}");
+                    }
+                }
+            }
+
             // ============================================
             // ★★★ [新增] 智能匹配逻辑 ★★★
             // ============================================
@@ -312,6 +386,7 @@ namespace LiteMonitor.src.SystemServices
                 
                 CpuCoreCache = newCpuCache;
                 CachedGpu = newGpu;
+                _extraGpus = newExtraGpus;
                 HasExplicitGpuSelection = selectedGpu != null;
                 CpuBusSpeedSensor = newBusSensor; // ★ 更新 Bus Sensor 缓存
                 
@@ -322,6 +397,67 @@ namespace LiteMonitor.src.SystemServices
 
         // 复用 HardwareRules 的字符串匹配，避免重复造轮子
         public static bool Has(string source, string sub) => HardwareRules.Has(source, sub);
+
+        /// <summary>
+        /// [多显卡] 把一张额外显卡的传感器映射成带设备前缀的键（GPU2.Load / GPU2.Temp / …）。
+        ///
+        /// 复用 SensorMatcher.Match 的识别规则（它只会返回 GPU.* 形式的键），再把首段换成
+        /// DevicePrefix("GPU", deviceIndex)。风扇与电压 Match 不处理，这里单独补。
+        /// 任何一个传感器异常都只跳过该项，绝不向外抛。
+        /// </summary>
+        private static void MapExtraGpu(IHardware gpu, int deviceIndex, Dictionary<string, ISensor> newMap, bool warm)
+        {
+            string prefix = MultiDeviceKeys.DevicePrefix("GPU", deviceIndex);
+            if (prefix.Length == 0) return;
+
+            // 与首选显卡一致：映射前先刷新一次，否则传感器还没有值/还没枚举出来
+            if (warm)
+            {
+                try { gpu.Update(); }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[MultiGPU] Warm {prefix} failed: {ex.Message}");
+                }
+            }
+
+            foreach (var s in gpu.Sensors)
+            {
+                try
+                {
+                    // 1. 复用首选显卡的识别规则：GPU.Load / GPU.Temp / GPU.VRAM.*
+                    string? baseKey = SensorMatcher.Match(gpu, s);
+                    if (!string.IsNullOrEmpty(baseKey) &&
+                        baseKey.StartsWith("GPU", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // "GPU.Load" → "GPU2.Load"
+                        newMap.TryAdd(prefix + baseKey.Substring(3), s);
+                        continue;
+                    }
+
+                    // 2. 电压（Match 不处理，只能在这里补）
+                    if (s.SensorType == SensorType.Voltage)
+                    {
+                        newMap.TryAdd(prefix + ".Voltage", s);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[MultiGPU] Map {prefix}.{s.Name} failed: {ex.Message}");
+                }
+            }
+
+            // 3. 风扇：与首选显卡同样的取法（先 Fan 后 Control），取不到就跳过
+            try
+            {
+                var fan = gpu.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Fan);
+                if (fan == null) fan = gpu.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Control);
+                if (fan != null) newMap.TryAdd(prefix + ".Fan", fan);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MultiGPU] Map {prefix}.Fan failed: {ex.Message}");
+            }
+        }
 
         private static void TryUpdateGpuForMapping(IHardware hw)
         {

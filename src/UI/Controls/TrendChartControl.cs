@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Linq;
 using System.Windows.Forms;
+using LiteMonitor.src.UI.Controls; // 复用 UIColors 的主题配色
 
 namespace LiteMonitor
 {
@@ -28,11 +29,15 @@ namespace LiteMonitor
 
     public class TrendChartControl : Control
     {
-        private readonly Color _gridColor = Color.FromArgb(58, 58, 58);
-        private readonly Color _axisColor = Color.FromArgb(95, 95, 95);
-        private readonly Color _textColor = Color.FromArgb(220, 220, 220);
-        private readonly Color _dimTextColor = Color.FromArgb(145, 145, 145);
-        private readonly Color _tooltipBack = Color.FromArgb(235, 38, 38, 38);
+        // 中性色（网格/坐标轴/文字/提示框底）跟随主题；曲线与数据点色由 series.Color 提供，不在这里改。
+        // 本控件旧版是固定深色：UIColors.FollowTheme 为 true 时中性色取自 UIColors（跟随主程序主题），
+        // 为 false（UiFollowTheme 关闭）时回到下面这组旧的固定深色，保证回退外观一致。
+        private static bool FollowTheme => UIColors.FollowTheme;
+        private Color _gridColor => FollowTheme ? (UIColors.IsLight ? Color.FromArgb(226, 226, 226) : UIColors.Border) : Color.FromArgb(58, 58, 58);
+        private Color _axisColor => FollowTheme ? (UIColors.IsLight ? Color.FromArgb(190, 190, 190) : UIColors.TextSub) : Color.FromArgb(95, 95, 95);
+        private Color _textColor => FollowTheme ? (UIColors.IsLight ? Color.FromArgb(32, 32, 32) : UIColors.TextMain) : Color.FromArgb(220, 220, 220);
+        private Color _dimTextColor => FollowTheme ? (UIColors.IsLight ? Color.FromArgb(120, 120, 120) : UIColors.TextSub) : Color.FromArgb(145, 145, 145);
+        private Color _tooltipBack => FollowTheme ? Color.FromArgb(235, UIColors.CardBg) : Color.FromArgb(235, 38, 38, 38);
         private readonly List<TrendChartSeries> _series = new List<TrendChartSeries>();
         private readonly HashSet<string> _hiddenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<LegendHit> _legendHits = new List<LegendHit>();
@@ -49,7 +54,7 @@ namespace LiteMonitor
         public TrendChartControl()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            BackColor = Color.FromArgb(38, 38, 38);
+            BackColor = FollowTheme ? (UIColors.IsLight ? Color.White : UIColors.CardBg) : Color.FromArgb(38, 38, 38);
             ForeColor = _textColor;
             Font = new Font("Microsoft YaHei UI", 9F);
         }
@@ -401,7 +406,7 @@ namespace LiteMonitor
 
             using var path = RoundedRect(new RectangleF(left, top, width, height), S(5));
             using var bg = new SolidBrush(_tooltipBack);
-            using var border = new Pen(Color.FromArgb(95, 95, 95), 1);
+            using var border = new Pen(_axisColor, 1);
             g.FillPath(bg, path);
             g.DrawPath(border, path);
 

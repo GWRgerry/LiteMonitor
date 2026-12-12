@@ -217,6 +217,28 @@ namespace LiteMonitor.src.UI.SettingsPage
                 group.AddHint(LanguageManager.T("Menu.StorageAutoDisabledTip"));
             }
 
+            // [多设备] 多显卡/多网卡/多硬盘同时显示（上游 #667 第 4 条）。
+            // 总开关关掉时行为与旧版完全一致：不生成、也不采集任何额外设备。
+            group.AddToggle(this, "Menu.MultiDeviceEnabled",
+                () => Config?.MultiDeviceEnabled ?? true,
+                v => { if (Config != null) Config.MultiDeviceEnabled = v; });
+
+            // 每类设备最多额外生成几个（0..8），上限由 MultiDeviceKeys.MaxExtraHardLimit 统一约束
+            var extraInput = group.AddInt(this, "Menu.MultiDeviceMaxExtra", "",
+                () => Config?.MultiDeviceMaxExtra ?? 4,
+                v => { if (Config != null) Config.MultiDeviceMaxExtra = Math.Clamp(v, 0, MultiDeviceKeys.MaxExtraHardLimit); },
+                50);
+            // 输入越界或清空时，模型里存的是夹取后的值，输入框还留着原始文本；
+            // 离开输入框时按模型回填，保证显示值与实际生效值一致（与刷新率输入框同样的处理）。
+            extraInput.Inner.Leave += (s, e) =>
+            {
+                string applied = (Config?.MultiDeviceMaxExtra ?? 4).ToString();
+                if (extraInput.Inner.Text != applied) extraInput.Inner.Text = applied;
+            };
+
+            // 提示文案必须过 LanguageManager.T，直接把键名传给 AddHint 会把键原样显示出来
+            group.AddHint(LanguageManager.T("Menu.MultiDeviceTip"));
+
             AddGroupToPage(group);
 
             // 电池卡片：只剩「剩余时间按可用区间算」这个开关。

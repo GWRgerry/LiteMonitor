@@ -97,7 +97,25 @@ namespace LiteMonitor.src.UI.SettingsPage
         public override void Save()
         {
             base.Save();
-            if(Config != null) TaskbarRenderer.ReloadStyle(Config);
+            // 预览开关只是界面临时标记，保存后复位，避免下次启动仍停在「另一套」
+            RestorePreview();
+            if (Config != null) TaskbarRenderer.ReloadStyle(Config);
+        }
+
+        /// <summary>
+        /// 复位「预览另一套配色」：draft 与 live 都清掉，并按 live 重刷任务栏样式。
+        /// 设置页被取消/直接关闭时也要调用，否则预览会一直留在任务栏上。
+        /// </summary>
+        public static void RestorePreview()
+        {
+            Settings live = Settings.Load();
+            if (live != null)
+            {
+                live.TaskbarPreviewOtherScheme = false;
+                TaskbarRenderer.ReloadStyle(live);
+            }
+            foreach (var f in Application.OpenForms)
+                if (f is LiteMonitor.TaskbarForm tf) tf.RefreshThemeNow();
         }
 
         private void CreateGeneralGroup()
@@ -284,11 +302,41 @@ namespace LiteMonitor.src.UI.SettingsPage
                 _customColorInputs.Add(c);
             }
 
+            // ===== 浅色那一套（旧字段，保持原观感）=====
+            group.AddHint(LanguageManager.T("Menu.TaskbarColorsLightSet"));
             AddC("Menu.BackgroundColor", () => Config?.TaskbarColorBg ?? "#000000", v => { if(Config!=null) Config.TaskbarColorBg = v; });
             AddC("Menu.LabelColor", () => Config?.TaskbarColorLabel ?? "#FFFFFF", v => { if(Config!=null) Config.TaskbarColorLabel = v; });
             AddC("Menu.ValueSafeColor", () => Config?.TaskbarColorSafe ?? "#00FF00", v => { if(Config!=null) Config.TaskbarColorSafe = v; });
             AddC("Menu.ValueWarnColor", () => Config?.TaskbarColorWarn ?? "#FFFF00", v => { if(Config!=null) Config.TaskbarColorWarn = v; });
             AddC("Menu.ValueCritColor", () => Config?.TaskbarColorCrit ?? "#FF0000", v => { if(Config!=null) Config.TaskbarColorCrit = v; });
+
+            // ===== 深色那一套（上游 #667 第 2 条）=====
+            // 两套同时存在，按 Windows 系统深浅色自动取用；下面的预览开关只是界面预览，不写盘。
+            group.AddHint(LanguageManager.T("Menu.TaskbarColorsDarkSet"));
+            AddC("Menu.BackgroundColorDark", () => Config?.TaskbarColorBgDark ?? "#282828", v => { if(Config!=null) Config.TaskbarColorBgDark = v; });
+            AddC("Menu.LabelColorDark", () => Config?.TaskbarColorLabelDark ?? "#F5F5F5", v => { if(Config!=null) Config.TaskbarColorLabelDark = v; });
+            AddC("Menu.ValueSafeColorDark", () => Config?.TaskbarColorSafeDark ?? "#66FF99", v => { if(Config!=null) Config.TaskbarColorSafeDark = v; });
+            AddC("Menu.ValueWarnColorDark", () => Config?.TaskbarColorWarnDark ?? "#FFD666", v => { if(Config!=null) Config.TaskbarColorWarnDark = v; });
+            AddC("Menu.ValueCritColorDark", () => Config?.TaskbarColorCritDark ?? "#FF6666", v => { if(Config!=null) Config.TaskbarColorCritDark = v; });
+
+            // 预览另一套：TaskbarPreviewOtherScheme 是 [JsonIgnore] 的运行期标记，不写盘。
+            // 设置页拿的是 draft 副本，而任务栏窗口读的是 live 单例，所以只改 Config 不会立刻生效；
+            // 这里同时写 live 并刷新任务栏窗口，保存/关闭设置页时再复位（见 RestorePreview / Save）。
+            var chkPreview = group.AddToggle(this, "Menu.TaskbarPreviewOther",
+                () => Config?.TaskbarPreviewOtherScheme ?? false,
+                v =>
+                {
+                    if (Config == null) return;
+                    Config.TaskbarPreviewOtherScheme = v;
+                    Settings live = Settings.Load();
+                    if (live != null && !ReferenceEquals(live, Config)) live.TaskbarPreviewOtherScheme = v;
+                    TaskbarRenderer.ReloadStyle(Settings.Load());
+                    foreach (var f in Application.OpenForms)
+                        if (f is LiteMonitor.TaskbarForm tf) tf.RefreshThemeNow();
+                });
+            chkPreview.Enabled = Config?.TaskbarCustomStyle ?? false;
+            chkColor.CheckedChanged += (s, e) => { chkPreview.Enabled = chkColor.Checked; };
+            group.AddHint(LanguageManager.T("Menu.TaskbarPreviewOtherTip"));
 
             AddGroupToPage(group);
         }
@@ -485,7 +533,7 @@ namespace LiteMonitor.src.UI.SettingsPage
             };
             row.Paint += (s, e) =>
             {
-                using (var p = new Pen(Color.FromArgb(240, 240, 240)))
+                using (var p = new Pen(UIColors.IsLight ? Color.FromArgb(240, 240, 240) : UIColors.Border))
                     e.Graphics.DrawLine(p, 0, row.Height - 1, row.Width, row.Height - 1);
             };
 

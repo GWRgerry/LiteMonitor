@@ -289,7 +289,8 @@ namespace LiteMonitor
         protected override void OnDpiChanged(DpiChangedEventArgs e)
         {
             base.OnDpiChanged(e);
-            _ui?.ApplyTheme(_cfg.Skin);
+            // 跟随系统模式下按系统深浅色重新解析主题名
+            _ui?.ApplyTheme(ThemeManager.ResolveActiveSkin(_cfg));
             _winHelper.ApplyRoundedCorners();
             this.Invalidate();
         }

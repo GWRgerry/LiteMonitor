@@ -140,7 +140,8 @@ namespace LiteMonitor.src.UI.SettingsPage
         private void UpdateBtnStyle(Button btn, bool active)
         {
             btn.BackColor = active ? UIColors.Primary : Color.Transparent;
-            btn.ForeColor = active ? Color.White : UIColors.TextSub;
+            // 选中态底色是固定主色，深色主题下用主题正文色更协调
+            btn.ForeColor = active ? (UIColors.IsLight ? Color.White : UIColors.TextMain) : UIColors.TextSub;
         }
 
         private void SwitchTab(bool toTaskbarMode)
@@ -406,7 +407,7 @@ namespace LiteMonitor.src.UI.SettingsPage
         {
             string alias = Config.GroupAliases.ContainsKey(groupKey) ? Config.GroupAliases[groupKey] : "";
             var header = new MonitorGroupHeader(groupKey, alias);
-            var rowsPanel = new Panel { Dock = DockStyle.Top, AutoSize = true, BackColor = Color.White };
+            var rowsPanel = new Panel { Dock = DockStyle.Top, AutoSize = true, BackColor = UIColors.IsLight ? Color.White : UIColors.CardBg };
             var block = new GroupBlock(header, rowsPanel);
 
             header.MoveUp += GroupHeader_MoveUp;

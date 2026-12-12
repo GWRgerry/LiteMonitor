@@ -29,6 +29,13 @@ namespace LiteMonitor
         private static bool _useCustom = false;
         private static Color _cLabel, _cSafe, _cWarn, _cCrit;
 
+        // 自定义模式下当前生效的「字体背景色」（透明键色），由 TaskbarBizHelper 取用。
+        // 浅色/深色两套由 TaskbarCustomColors.Resolve 按系统深浅色（或预览开关）选定。
+        private static string _customBg = LiteMonitor.src.Core.TaskbarCustomColors.LIGHT_BG;
+
+        /// <summary>自定义模式下的字体背景色（#RRGGBB）。未开启自定义时返回空串。</summary>
+        public static string CurrentCustomBg => _useCustom ? _customBg : "";
+
         // 每核心条带的渐变缓存已收口到 CpuCoreBarPainter（主面板也用它），这里不再自持一份。
 
         // ★★★ [新增] 极简的核心：手动刷新缓存 ★★★
@@ -46,19 +53,18 @@ namespace LiteMonitor
             // 每核心条带渐变：开关 + 颜色点（规范化后缓存，绘制时不再解析字符串）
             ReloadGradient(cfg);
 
-            // 颜色依然允许自定义
+            // 颜色依然允许自定义：浅色/深色两套由 TaskbarCustomColors 按系统深浅色自动取用，
+            // 预览另一套时（Settings.TaskbarPreviewOtherScheme）取反。
             _useCustom = cfg.TaskbarCustomStyle;
             if (_useCustom)
             {
-                try {
-                    _cLabel = ColorTranslator.FromHtml(cfg.TaskbarColorLabel);
-                    _cSafe = ColorTranslator.FromHtml(cfg.TaskbarColorSafe);
-                    _cWarn = ColorTranslator.FromHtml(cfg.TaskbarColorWarn);
-                    _cCrit = ColorTranslator.FromHtml(cfg.TaskbarColorCrit);
-                } catch {
-                    // 容错：如果解析失败，回退到默认
-                    _useCustom = false; 
-                }
+                // Resolve 内部已对非法色值兜底成该套默认值，这里不会抛异常，也不需要再关掉自定义。
+                var set = LiteMonitor.src.Core.TaskbarCustomColors.Resolve(cfg);
+                _cLabel = LiteMonitor.src.Core.TaskbarCustomColors.ParseColor(set.Label, LABEL_LIGHT);
+                _cSafe = LiteMonitor.src.Core.TaskbarCustomColors.ParseColor(set.Safe, SAFE_LIGHT);
+                _cWarn = LiteMonitor.src.Core.TaskbarCustomColors.ParseColor(set.Warn, WARN_LIGHT);
+                _cCrit = LiteMonitor.src.Core.TaskbarCustomColors.ParseColor(set.Crit, CRIT_LIGHT);
+                _customBg = set.Bg;
             }
         }
 

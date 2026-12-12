@@ -11,6 +11,19 @@ namespace LiteMonitor
     {
         // ====== 基础设置 ======
         public string Skin { get; set; } = "DarkFlat_Classic";
+
+        // ====== 主题跟随系统（上游 #667 第 3 条）======
+        // SkinMode = "fixed"：始终用 Skin（旧行为，默认，老配置不变）。
+        // SkinMode = "follow"：按 Windows 深/浅色在 SkinDark / SkinLight 之间自动切换（读注册表 SystemUsesLightTheme）。
+        // 实际生效的主题名请用 ThemeManager.ResolveActiveSkin(cfg)，不要直接读 Skin。
+        public string SkinMode { get; set; } = "fixed";
+        public string SkinDark { get; set; } = "DarkFlat_Classic";
+        public string SkinLight { get; set; } = "LightPure_Elegant";
+
+        // ====== 设置页 / 菜单跟随主程序主题（上游 #667 第 1 条）======
+        // true（默认）：设置页、托盘菜单、右键菜单、各子窗口的配色跟随当前主题（深色主题就深色 UI）。
+        // false：保持旧版固定浅色界面，供不习惯深色设置页的用户回退。
+        public bool UiFollowTheme { get; set; } = true;
         public bool TopMost { get; set; } = true;
         public bool AutoStart { get; set; } = false;
         public int RefreshMs { get; set; } = 1000;
@@ -114,11 +127,27 @@ namespace LiteMonitor
 
         // ====== 任务栏：高级自定义外观 ======
         public bool TaskbarCustomStyle { get; set; } = false; // 总开关
-        public string TaskbarColorLabel { get; set; } = "#141414"; // 标签颜色
-        public string TaskbarColorSafe { get; set; } = "#008040";  // 正常 (淡绿)
-        public string TaskbarColorWarn { get; set; } = "#B57500";  // 警告 (金黄)
-        public string TaskbarColorCrit { get; set; } = "#C03030";  // 严重 (橙红)
-        public string TaskbarColorBg { get; set; } = "#D2D2D2";    // 防杂边背景色 (透明键)
+
+        // 自定义色分浅色/深色两套（上游 #667 第 2 条）：按 Windows 深浅色自动取用其中一套，
+        // 设置页另有「预览另一套」按钮，临时查看另一套的效果。
+        // *_Light 即旧版字段的取值，保证老配置观感不变；旧配置没有 *_Dark 时由 Load() 补默认。
+        public string TaskbarColorLabel      { get; set; } = "#141414"; // 标签颜色（旧字段 = 浅色那套）
+        public string TaskbarColorSafe       { get; set; } = "#008040";  // 正常 (淡绿)
+        public string TaskbarColorWarn       { get; set; } = "#B57500";  // 警告 (金黄)
+        public string TaskbarColorCrit       { get; set; } = "#C03030";  // 严重 (橙红)
+        public string TaskbarColorBg         { get; set; } = "#D2D2D2";    // 防杂边背景色 (透明键)
+
+        public string TaskbarColorLabelDark  { get; set; } = "#F5F5F5";
+        public string TaskbarColorSafeDark   { get; set; } = "#66FF99";
+        public string TaskbarColorWarnDark   { get; set; } = "#FFD666";
+        public string TaskbarColorCritDark   { get; set; } = "#FF6666";
+        public string TaskbarColorBgDark     { get; set; } = "#282828";
+
+        /// <summary>
+        /// 设置页「预览另一套」开关：只影响界面预览，不写入磁盘。
+        /// 与 TaskbarColorPreview 无关，这里只做运行期标记。
+        /// </summary>
+        [JsonIgnore] public bool TaskbarPreviewOtherScheme { get; set; } = false;
 
         // 双击动作配置
         public int MainFormDoubleClickAction { get; set; } = 0;
@@ -214,6 +243,14 @@ namespace LiteMonitor
 
         // 网页端自定义（外观 / 显示项 / 整页模板）；旧配置没有该节点时由 Load() 补默认值
         public WebUiConfig WebUi { get; set; } = new WebUiConfig();
+
+        // ====== 多硬件同时显示（上游 #667 第 4 条）======
+        // 开关打开后，除「首选设备」外的第二台及之后的显卡/网卡/硬盘会生成独立监控项
+        // （GPU2.Load、NET2.Up、DISK2.Read …），默认全部隐藏，用户可在「监控项显示」页手动勾选。
+        // 任务栏不显示这些项；主面板与网页端支持。关掉时行为与旧版完全一致。
+        public bool MultiDeviceEnabled { get; set; } = true;
+        // 最多为每类设备额外生成多少个监控项，避免多盘阵列把列表撑爆（1..8）。
+        public int MultiDeviceMaxExtra { get; set; } = 4;
 
         /// <summary>
         /// 各类指标的默认着色阈值（开发者给的默认值，设置页可改）。

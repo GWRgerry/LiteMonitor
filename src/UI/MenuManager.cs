@@ -7,6 +7,7 @@ using LiteMonitor.src.SystemServices;
 using LiteMonitor.src.Core;
 using LiteMonitor.src.Core.Actions;
 using LiteMonitor.src.UI;
+using LiteMonitor.src.UI.Controls;
 using LiteMonitor.src.UI.Helpers;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -21,6 +22,9 @@ namespace LiteMonitor
         /// </summary>
         public static ContextMenuStrip Build(MainForm form, Settings cfg, UIController? ui, string targetPage = null)
         {
+            // 先按当前设置刷新配色（菜单本身也在设置页之外打开，需要独立判定一次）
+            UIColors.ApplyForSettings(cfg);
+
             var menu = new ContextMenuStrip();
             // 标记是否为任务栏模式 (影响监控项的勾选逻辑)
             bool isTaskbarMode = targetPage == "Taskbar";
@@ -359,15 +363,38 @@ namespace LiteMonitor
             themeRoot.DropDownItems.Add(themeEditor);
             themeRoot.DropDownItems.Add(new ToolStripSeparator());
 
+            // === [新增] 跟随系统深浅色（上游 #667 第 3 条） ===
+            // 勾选后由系统深浅色决定用 SkinDark / SkinLight，UIController 会每 2 秒采样一次自动切换。
+            var followSys = new ToolStripMenuItem(LanguageManager.T("Menu.ThemeModeFollow"))
+            {
+                Checked = ThemeManager.IsFollowSystem(cfg)
+            };
+            // 用 Click 而不是 CheckOnClick + CheckedChanged：点击后会重建整个菜单，
+            // 与同文件「显示模式」的写法保持一致，勾选状态交给重建后的新菜单体现。
+            followSys.Click += (_, __) =>
+            {
+                cfg.SkinMode = ThemeManager.IsFollowSystem(cfg) ? "fixed" : "follow";
+                cfg.Save();
+                // ★ 统一调用（内部重建菜单，勾选状态与深浅子菜单随之刷新）
+                AppActions.ApplyThemeAndLayout(cfg, ui, form);
+            };
+            themeRoot.DropDownItems.Add(followSys);
+            themeRoot.DropDownItems.Add(new ToolStripSeparator());
+
+            // 当前实际生效的主题名（跟随系统时是系统深浅色对应的那个）
+            string activeSkin = ThemeManager.ResolveActiveSkin(cfg);
+
             foreach (var name in ThemeManager.GetAvailableThemes())
             {
                 var item = new ToolStripMenuItem(name)
                 {
-                    Checked = name.Equals(cfg.Skin, StringComparison.OrdinalIgnoreCase)
+                    Checked = name.Equals(activeSkin, StringComparison.OrdinalIgnoreCase)
                 };
 
                 item.Click += (_, __) =>
                 {
+                    // 手动选主题即视为「固定主题」，跟随系统的目标选择保持不变
+                    cfg.SkinMode = "fixed";
                     cfg.Skin = name;
                     cfg.Save();
                     // ★ 统一调用
@@ -375,6 +402,47 @@ namespace LiteMonitor
                 };
                 themeRoot.DropDownItems.Add(item);
             }
+
+            // === [新增] 仅在跟随系统模式下，追加深浅两套主题的指定入口 ===
+            if (ThemeManager.IsFollowSystem(cfg))
+            {
+                themeRoot.DropDownItems.Add(new ToolStripSeparator());
+
+                var darkRoot = new ToolStripMenuItem(LanguageManager.T("Menu.ThemeDark"));
+                foreach (var name in ThemeManager.GetAvailableThemes())
+                {
+                    var item = new ToolStripMenuItem(name)
+                    {
+                        Checked = name.Equals(cfg.SkinDark, StringComparison.OrdinalIgnoreCase)
+                    };
+                    item.Click += (_, __) =>
+                    {
+                        cfg.SkinDark = name;
+                        cfg.Save();
+                        AppActions.ApplyThemeAndLayout(cfg, ui, form);
+                    };
+                    darkRoot.DropDownItems.Add(item);
+                }
+                themeRoot.DropDownItems.Add(darkRoot);
+
+                var lightRoot = new ToolStripMenuItem(LanguageManager.T("Menu.ThemeLight"));
+                foreach (var name in ThemeManager.GetAvailableThemes())
+                {
+                    var item = new ToolStripMenuItem(name)
+                    {
+                        Checked = name.Equals(cfg.SkinLight, StringComparison.OrdinalIgnoreCase)
+                    };
+                    item.Click += (_, __) =>
+                    {
+                        cfg.SkinLight = name;
+                        cfg.Save();
+                        AppActions.ApplyThemeAndLayout(cfg, ui, form);
+                    };
+                    lightRoot.DropDownItems.Add(item);
+                }
+                themeRoot.DropDownItems.Add(lightRoot);
+            }
+
             menu.Items.Add(themeRoot);
             menu.Items.Add(new ToolStripSeparator());
 
@@ -663,6 +731,9 @@ namespace LiteMonitor
             var itemExit = new ToolStripMenuItem(LanguageManager.T("Menu.Exit"));
             itemExit.Click += (_, __) => form.Close();
             menu.Items.Add(itemExit);
+
+            // 深色主题下接管菜单绘制；浅色主题此调用无副作用
+            LiteMenuRenderer.Apply(menu);
 
             return menu;
         }

@@ -298,6 +298,26 @@
     "WebCardStyle": "Style des cartes web",
     "WebCardClassic": "Anneau + lignes",
     "WebCardChart": "Courbe + indicateurs",
-    "WebFollowTheme": "Couleurs web selon le thème du bureau"
+    "WebFollowTheme": "Couleurs web selon le thème du bureau",
+    "TaskbarColorsLightSet": "Couleurs pour thème clair",
+    "TaskbarColorsDarkSet": "Couleurs pour thème sombre",
+    "BackgroundColorDark": "Fond du texte (sombre)",
+    "LabelColorDark": "Nom de l'élément (sombre)",
+    "ValueSafeColorDark": "Valeur normale (sombre)",
+    "ValueWarnColorDark": "Valeur d'alerte (sombre)",
+    "ValueCritColorDark": "Valeur critique (sombre)",
+    "TaskbarPreviewOther": "Aperçu de l'autre jeu",
+    "TaskbarPreviewOtherTip": "Aperçu seulement, non enregistré. Réinitialisé après OK/Appliquer.",
+    "ThemeMode": "Mode de thème",
+    "ThemeModeFixed": "Thème fixe",
+    "ThemeModeFollow": "Suivre le système",
+    "ThemeDark": "Pour système sombre",
+    "ThemeLight": "Pour système clair",
+    "ThemeFollowTip": "En suivant le système, le thème change automatiquement ; les deux listes choisissent le thème utilisé.",
+    "UiFollowTheme": "Paramètres et menus suivent le thème",
+    "UiFollowThemeTip": "Désactivé : les paramètres restent clairs. Avec un thème sombre, fenêtres et menus deviennent sombres.",
+    "MultiDeviceEnabled": "Afficher tous les GPU / cartes réseau / disques",
+    "MultiDeviceMaxExtra": "Max. supplémentaire par type",
+    "MultiDeviceTip": "Chaque appareil supplémentaire obtient ses propres valeurs (GPU2, NET2, DISK2...), masquées par défaut. Jamais dans la barre des tâches."
   }
 }

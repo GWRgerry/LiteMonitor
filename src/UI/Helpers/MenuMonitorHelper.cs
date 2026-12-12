@@ -135,7 +135,12 @@ namespace LiteMonitor.src.UI.Helpers
             if (isTaskbarMode)
             {
                 // --- 模式 A: 任务栏 (平铺排序 + 显示全称和简称) ---
-                var sortedItems = cfg.MonitorItems.OrderBy(x => x.TaskbarSortIndex).ToList();
+                // [多设备] 额外设备项（GPU2.* / NET2.* / DISK2.*）不进任务栏，菜单里也不列，
+                // 否则用户能在这里把它们勾到任务栏上去。
+                var sortedItems = cfg.MonitorItems
+                    .Where(x => !MultiDeviceKeys.IsMultiDeviceKey(x.Key))
+                    .OrderBy(x => x.TaskbarSortIndex)
+                    .ToList();
                 
                 foreach (var itemConfig in sortedItems)
                 {

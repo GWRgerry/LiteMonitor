@@ -64,7 +64,8 @@ namespace LiteMonitor.src.Core.Actions
             cfg.SyncToLanguage();
 
             // 3. 刷新主题（这也同时刷新了字体、布局计算、Timer间隔等）
-            ui?.ApplyTheme(cfg.Skin);
+            //    跟随系统模式下由 ThemeManager 决定用深色还是浅色主题
+            ui?.ApplyTheme(ThemeManager.ResolveActiveSkin(cfg));
             
             // 4. 重建右键菜单（更新文字）
             form.RebuildMenus();
@@ -154,8 +155,8 @@ namespace LiteMonitor.src.Core.Actions
                 center = new Point(form.Left + form.Width / 2, form.Top + form.Height / 2);
             }
 
-            // 2. 应用主题
-            ui?.ApplyTheme(cfg.Skin, retainData);
+            // 2. 应用主题（跟随系统模式下解析成当前系统深浅色对应的主题）
+            ui?.ApplyTheme(ThemeManager.ResolveActiveSkin(cfg), retainData);
             
             // 3. 强制立即刷新布局以获得正确的新尺寸 (关键：否则 form.Width 还是旧的)
             //ui?.RebuildLayout();
@@ -208,7 +209,7 @@ namespace LiteMonitor.src.Core.Actions
             ReloadTaskbarWindows();
             
             // 如果样式影响了主程序计算（极少情况），可解开下面注释
-            ui?.ApplyTheme(cfg.Skin); 
+            ui?.ApplyTheme(ThemeManager.ResolveActiveSkin(cfg)); 
         }
 
         // =============================================================

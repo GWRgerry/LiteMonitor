@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Controls; // 复用 UIColors 的主题配色
 
 namespace LiteMonitor
 {
@@ -29,14 +30,19 @@ namespace LiteMonitor
         private bool _fillingGrid;
         private float _scale = 1.0f;
 
-        private readonly Color C_Back = Color.FromArgb(32, 32, 32);
-        private readonly Color C_Panel = Color.FromArgb(45, 45, 45);
-        private readonly Color C_GridBack = Color.FromArgb(38, 38, 38);
-        private readonly Color C_GridLine = Color.FromArgb(60, 60, 60);
-        private readonly Color C_TextMain = Color.FromArgb(230, 230, 230);
-        private readonly Color C_TextDim = Color.FromArgb(160, 160, 160);
-        private readonly Color C_Header = Color.FromArgb(50, 50, 50);
-        private readonly Color C_Accent = Color.FromArgb(0, 122, 204);
+        // 本窗体旧版是固定深色外观。
+        // UiFollowTheme 打开（UIColors.FollowTheme）时整套中性色取自 UIColors，跟随主程序主题；
+        // 关闭时回到下面这组旧的固定深色，保证回退外观与历史版本一致。
+        // 注意：数据系列色（CpuCoreGradientPreview/系列调色板里的 Color.FromArgb(...)）不在这里改。
+        private static bool FollowTheme => UIColors.FollowTheme;
+        private Color C_Back => FollowTheme ? UIColors.MainBg : Color.FromArgb(32, 32, 32);
+        private Color C_Panel => FollowTheme ? UIColors.CardBg : Color.FromArgb(45, 45, 45);
+        private Color C_GridBack => FollowTheme ? UIColors.CardBg : Color.FromArgb(38, 38, 38);
+        private Color C_GridLine => FollowTheme ? UIColors.Border : Color.FromArgb(60, 60, 60);
+        private Color C_TextMain => FollowTheme ? UIColors.TextMain : Color.FromArgb(230, 230, 230);
+        private Color C_TextDim => FollowTheme ? UIColors.TextSub : Color.FromArgb(160, 160, 160);
+        private Color C_Header => FollowTheme ? UIColors.GroupHeader : Color.FromArgb(50, 50, 50);
+        private Color C_Accent => FollowTheme ? UIColors.Primary : Color.FromArgb(0, 122, 204);
 
         protected override CreateParams CreateParams
         {
@@ -64,6 +70,9 @@ namespace LiteMonitor
         {
             _cfg = cfg;
             DoubleBuffered = true;
+
+            // 先按当前设置刷新配色，下面所有 C_* 都从 UIColors 取
+            UIColors.ApplyForSettings(_cfg);
 
             using (Graphics g = CreateGraphics())
             {
@@ -189,14 +198,14 @@ namespace LiteMonitor
             };
 
             grid.ColumnHeadersDefaultCellStyle.BackColor = C_Header;
-            grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.Gainsboro;
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = FollowTheme ? UIColors.TextMain : Color.Gainsboro;
             grid.ColumnHeadersDefaultCellStyle.Font = new Font("Microsoft YaHei UI", 9, FontStyle.Regular);
             grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
             grid.DefaultCellStyle.BackColor = C_GridBack;
             grid.DefaultCellStyle.ForeColor = C_TextMain;
-            grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(70, 70, 70);
-            grid.DefaultCellStyle.SelectionForeColor = Color.White;
+            grid.DefaultCellStyle.SelectionBackColor = FollowTheme ? UIColors.NavSelected : Color.FromArgb(70, 70, 70);
+            grid.DefaultCellStyle.SelectionForeColor = FollowTheme ? UIColors.TextMain : Color.White;
             grid.DefaultCellStyle.Font = new Font("Consolas", 10);
             grid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
             grid.RowTemplate.Height = S(32);
@@ -538,6 +547,7 @@ namespace LiteMonitor
             foreach (var kv in _categoryButtons)
             {
                 bool active = kv.Key == _category;
+                // 选中态是固定主色底，白字在深浅两种主题下都成立
                 kv.Value.BackColor = active ? C_Accent : C_Back;
                 kv.Value.ForeColor = active ? Color.White : C_TextDim;
             }

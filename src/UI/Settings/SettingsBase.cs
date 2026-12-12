@@ -22,6 +22,7 @@ namespace LiteMonitor.src.UI.SettingsPage
         // ★★★ Refresh Mechanism for Deferred Load ★★★
         protected List<Action> _refreshActions = new List<Action>();
 
+        // 各子页构造时都会用自己的主题底色覆盖它，这里保留作兜底
         public static readonly Color GlobalBackColor = Color.FromArgb(249, 249, 249); 
 
         public SettingsPageBase() 

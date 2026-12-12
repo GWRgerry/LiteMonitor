@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows.Forms;
 using System.Drawing.Text;
 using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Controls; // 复用 UIColors 的主题配色
 
 namespace LiteMonitor.ThemeEditor
 {
@@ -63,6 +64,11 @@ namespace LiteMonitor.ThemeEditor
 
             DoubleBuffered = true;
 
+            // 主题编辑器本身也跟随主程序主题，避免深色下出现白底
+            UIColors.ApplyForSettings(Settings.Load());
+            BackColor = UIColors.MainBg;
+            ForeColor = UIColors.TextMain;
+
             _fontCollection = new InstalledFontCollection();
 
             BuildUI();
@@ -111,7 +117,7 @@ namespace LiteMonitor.ThemeEditor
             {
                 Dock = DockStyle.Right,
                 Width = (int)((this.Width / 3.0) * dpiScale),
-                BackColor = Color.White,
+                BackColor = UIColors.IsLight ? Color.White : UIColors.CardBg,
                 BorderStyle = BorderStyle.FixedSingle
             };
             
@@ -121,7 +127,7 @@ namespace LiteMonitor.ThemeEditor
                 Dock = DockStyle.Left,
                 Width = (int)(220 * dpiScale),
                 Padding = new Padding((int)(10 * dpiScale)),
-                BackColor = Color.WhiteSmoke
+                BackColor = UIColors.IsLight ? Color.WhiteSmoke : UIColors.GroupHeader
             };
             
             lstThemes = new ListBox
@@ -269,7 +275,7 @@ namespace LiteMonitor.ThemeEditor
                 Location = new Point((int)(10 * dpiScale), y),
                 Width = (int)(350 * dpiScale),
                 Height = (int)(20 * dpiScale), // Fix DPI clipping
-                ForeColor = Color.Gray,
+                ForeColor = UIColors.IsLight ? Color.Gray : UIColors.TextSub,
                 Font = new Font("Microsoft YaHei UI", 8f)
             });
             y += (int)(25 * dpiScale);
@@ -584,6 +590,10 @@ namespace LiteMonitor.ThemeEditor
                         settings.Save();
 
                         // 应用新主题
+                        // 注意：这里语义与其它调用点不同 —— 用户刚在编辑器里改完并明确点「应用」，
+                        // 必须立刻显示这个主题本身，不能走 ThemeManager.ResolveActiveSkin
+                        // （跟随系统模式下那样会立刻被系统深浅色对应的主题覆盖掉，看起来像“应用无效”）。
+                        // 因此保留显式传 _currentThemeName；下次系统深浅色变化时仍会按跟随规则重切。
                         uiController.ApplyTheme(_currentThemeName);
 
                     }

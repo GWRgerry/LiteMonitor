@@ -109,6 +109,7 @@ namespace LiteMonitor.src.UI.Controls
             var miReset = new ToolStripMenuItem(LanguageManager.T("Menu.StatusColorUseTheme"));
             miReset.Click += (s, e) => SetHex("", notify: true);
             menu.Items.Add(miReset);
+            LiteMenuRenderer.Apply(menu); // 深色主题下菜单也跟随
             this.ContextMenuStrip = menu;
 
             this.Click += (s, e) => PickColor();
@@ -148,22 +149,22 @@ namespace LiteMonitor.src.UI.Controls
 
             if (string.IsNullOrEmpty(_hex))
             {
-                // 空态：白底 + 灰边 + 斜线，表示「跟随主题色」
-                using var bg = new SolidBrush(Color.White);
+                // 空态：跟随主题的底色 + 灰边 + 斜线，表示「跟随主题色」
+                using var bg = new SolidBrush(UIColors.CardBg);
                 g.FillRectangle(bg, rect);
-                using var penBorder = new Pen(Color.Gray);
+                using var penBorder = new Pen(UIColors.IsLight ? Color.Gray : UIColors.TextSub);
                 g.DrawRectangle(penBorder, rect);
-                using var penSlash = new Pen(Color.Silver);
+                using var penSlash = new Pen(UIColors.IsLight ? Color.Silver : UIColors.Border);
                 g.DrawLine(penSlash, rect.Left + 2, rect.Bottom - 2, rect.Right - 2, rect.Top + 2);
                 return;
             }
 
             Color c;
             try { c = ColorTranslator.FromHtml(_hex); }
-            catch { c = Color.White; }
+            catch { c = UIColors.CardBg; }
 
             using (var b = new SolidBrush(c)) g.FillRectangle(b, rect);
-            using (var p = new Pen(Color.Gray)) g.DrawRectangle(p, rect);
+            using (var p = new Pen(UIColors.IsLight ? Color.Gray : UIColors.TextSub)) g.DrawRectangle(p, rect);
         }
     }
 
@@ -252,7 +253,7 @@ namespace LiteMonitor.src.UI.Controls
 
             var arrow = new Label
             {
-                Text = "➜", AutoSize = true, ForeColor = Color.LightGray,
+                Text = "➜", AutoSize = true, ForeColor = UIColors.IsLight ? Color.LightGray : UIColors.TextSub,
                 Font = new Font("Microsoft YaHei UI", 9F),
                 Margin = UIUtils.S(new Padding(4, 4, 4, 0))
             };
@@ -327,7 +328,7 @@ namespace LiteMonitor.src.UI.Controls
 
             this.Paint += (s, e) =>
             {
-                using var p = new Pen(Color.FromArgb(240, 240, 240));
+                using var p = new Pen(UIColors.IsLight ? Color.FromArgb(240, 240, 240) : UIColors.Border);
                 e.Graphics.DrawLine(p, 0, Height - 1, Width, Height - 1);
             };
         }

@@ -299,6 +299,26 @@
     "WebCardStyle": "Web card style",
     "WebCardClassic": "Ring + value rows",
     "WebCardChart": "History chart + metric rows",
-    "WebFollowTheme": "Web colors follow desktop theme"
+    "WebFollowTheme": "Web colors follow desktop theme",
+    "TaskbarColorsLightSet": "Colors for light system theme",
+    "TaskbarColorsDarkSet": "Colors for dark system theme",
+    "BackgroundColorDark": "Text background (dark)",
+    "LabelColorDark": "Item label (dark)",
+    "ValueSafeColorDark": "Normal value (dark)",
+    "ValueWarnColorDark": "Warning value (dark)",
+    "ValueCritColorDark": "Critical value (dark)",
+    "TaskbarPreviewOther": "Preview the other set",
+    "TaskbarPreviewOtherTip": "Preview only, not saved. Resets after OK/Apply.",
+    "ThemeMode": "Theme mode",
+    "ThemeModeFixed": "Fixed theme",
+    "ThemeModeFollow": "Follow system",
+    "ThemeDark": "For dark system",
+    "ThemeLight": "For light system",
+    "ThemeFollowTip": "When following the system the theme switches automatically; the two lists pick which theme to use.",
+    "UiFollowTheme": "Settings and menus follow theme",
+    "UiFollowThemeTip": "When off, settings keep the old light look. Dark themes make settings, menus and sub-windows dark.",
+    "MultiDeviceEnabled": "Show all GPUs / NICs / disks",
+    "MultiDeviceMaxExtra": "Max extra per type",
+    "MultiDeviceTip": "Each extra device gets its own items (GPU2, NET2, DISK2...), hidden by default; enable them on the Monitor Items page. The taskbar never shows them."
   }
 }

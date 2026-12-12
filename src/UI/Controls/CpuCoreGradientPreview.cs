@@ -45,7 +45,7 @@ namespace LiteMonitor
             this.DoubleBuffered = true;
             this.SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                           ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            this.BackColor = Color.White;
+            this.BackColor = UIColors.IsLight ? Color.White : UIColors.CardBg;
             this.Height = UIUtils.S(104);
             this.Margin = new Padding(0);
         }
@@ -90,15 +90,15 @@ namespace LiteMonitor
             }
             else
             {
-                using (var b = new SolidBrush(Color.FromArgb(235, 235, 235)))
+                using (var b = new SolidBrush(UIColors.IsLight ? Color.FromArgb(235, 235, 235) : UIColors.GroupHeader))
                     g.FillRectangle(b, band);
-                using (var p = new Pen(Color.FromArgb(210, 210, 210)))
+                using (var p = new Pen(UIColors.IsLight ? Color.FromArgb(210, 210, 210) : UIColors.Border))
                     g.DrawRectangle(p, band);
             }
 
             // 2) 色带右侧的 100% / 0% 标注
             using (var f = UIFonts.Regular(7.5f))
-            using (var b = new SolidBrush(Color.Gray))
+            using (var b = new SolidBrush(UIColors.IsLight ? Color.Gray : UIColors.TextSub))
             {
                 g.DrawString("100%", f, b, new PointF(band.Right + gapBandLabel, innerTop - 2));
                 g.DrawString("0%", f, b, new PointF(band.Right + gapBandLabel, innerTop + innerH - 12));
@@ -123,8 +123,8 @@ namespace LiteMonitor
             // 左对齐，模拟任务栏里条带紧跟在文字后面的位置
             int samplesStart = samplesX;
 
-            // 示例区的浅色底，表示「任务栏面板」
-            using (var bg = new SolidBrush(Color.FromArgb(248, 248, 250)))
+            // 示例区的底色，表示「任务栏面板」，跟随主题
+            using (var bg = new SolidBrush(UIColors.IsLight ? Color.FromArgb(248, 248, 250) : UIColors.GroupHeader))
                 g.FillRectangle(bg, new Rectangle(samplesStart - UIUtils.S(8), innerTop, usedW + UIUtils.S(16), innerH));
 
             for (int i = 0; i < count; i++)
@@ -170,7 +170,7 @@ namespace LiteMonitor
             if (!_enabled)
             {
                 using (var f = UIFonts.Regular(8f))
-                using (var b = new SolidBrush(Color.Gray))
+                using (var b = new SolidBrush(UIColors.IsLight ? Color.Gray : UIColors.TextSub))
                     g.DrawString("渐变已关闭：柱子按占用状态用纯色", f, b, new PointF(band.Right + gapBandLabel, innerTop + 4));
             }
         }
@@ -210,7 +210,7 @@ namespace LiteMonitor
                 }
             }
 
-            using (var p = new Pen(Color.FromArgb(215, 215, 215)))
+            using (var p = new Pen(UIColors.IsLight ? Color.FromArgb(215, 215, 215) : UIColors.Border))
                 g.DrawRectangle(p, rc);
 
             // 关键点刻度：色带左侧画小方块，方便看出各颜色点位置

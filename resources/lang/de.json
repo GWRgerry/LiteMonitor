@@ -297,6 +297,26 @@
     "WebCardStyle": "Web-Kartenstil",
     "WebCardClassic": "Ring + Wertzeilen",
     "WebCardChart": "Verlaufsgraph + Kennzahlen",
-    "WebFollowTheme": "Web-Farben folgen dem Desktop-Design"
+    "WebFollowTheme": "Web-Farben folgen dem Desktop-Design",
+    "TaskbarColorsLightSet": "Farben für helles System",
+    "TaskbarColorsDarkSet": "Farben für dunkles System",
+    "BackgroundColorDark": "Texthintergrund (dunkel)",
+    "LabelColorDark": "Elementname (dunkel)",
+    "ValueSafeColorDark": "Normalwert (dunkel)",
+    "ValueWarnColorDark": "Warnwert (dunkel)",
+    "ValueCritColorDark": "Kritischer Wert (dunkel)",
+    "TaskbarPreviewOther": "Anderen Satz ansehen",
+    "TaskbarPreviewOtherTip": "Nur Vorschau, wird nicht gespeichert. Nach OK/Übernehmen zurückgesetzt.",
+    "ThemeMode": "Themenmodus",
+    "ThemeModeFixed": "Festes Thema",
+    "ThemeModeFollow": "System folgen",
+    "ThemeDark": "Für dunkles System",
+    "ThemeLight": "Für helles System",
+    "ThemeFollowTip": "Bei Systemfolge wechselt das Thema automatisch; die beiden Listen wählen das jeweilige Thema.",
+    "UiFollowTheme": "Einstellungen und Menüs folgen dem Thema",
+    "UiFollowThemeTip": "Aus: Einstellungen bleiben hell. Bei dunklen Themen werden Fenster und Menüs dunkel.",
+    "MultiDeviceEnabled": "Alle GPUs / NICs / Datenträger anzeigen",
+    "MultiDeviceMaxExtra": "Max. zusätzlich je Typ",
+    "MultiDeviceTip": "Jedes weitere Gerät erhält eigene Werte (GPU2, NET2, DISK2 ...), standardmäßig ausgeblendet. In der Taskleiste nie sichtbar."
   }
 }

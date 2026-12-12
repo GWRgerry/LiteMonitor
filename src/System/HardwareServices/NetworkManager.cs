@@ -25,6 +25,11 @@ namespace LiteMonitor.src.SystemServices
             public ISensor? CachedDownSensor;
         }
         private readonly Dictionary<IHardware, NetworkState> _netStates = new();
+
+        // [多网卡] 枚举到的全部物理网卡（按枚举顺序），额外网卡序号由它推导：
+        // 去掉首选网卡后的第 1 个就是 NET2。只在用户勾选了额外网卡时才维护。
+        private readonly List<IHardware> _allNets = new();
+        private string _preferredNetName = "";
         
         // 网络智能缓存
         private IHardware? _cachedNetHw;
@@ -54,6 +59,8 @@ namespace LiteMonitor.src.SystemServices
         {
             _netStates.Clear();
             _cachedNetHw = null;
+            lock (_allNets) _allNets.Clear();
+            _preferredNetName = "";
         }
 
         // ===========================================================
@@ -80,6 +87,143 @@ namespace LiteMonitor.src.SystemServices
             {
                 hw.Update();
             }
+
+            // [多网卡] 额外网卡只做「读速率」，不参与流量累积（不污染 DATA.* 与流量统计）
+            ProcessExtraNetwork(hw, cfg, isSlowScanTick);
+        }
+
+        /// <summary>
+        /// [多网卡] 采集额外网卡（NET2 / NET3 …）。
+        ///
+        /// 只在用户勾选了对应设备序号的项时才更新，未勾选的网卡一律不碰；
+        /// 不调用 AccumulateTraffic，因此不会影响 DATA.* 的累计流量。
+        /// </summary>
+        private void ProcessExtraNetwork(IHardware hw, Settings cfg, bool isSlowScanTick)
+        {
+            try
+            {
+                var enabled = MultiDeviceKeys.GetEnabledDeviceIndexes(cfg, "NET");
+                if (enabled.Count == 0) return;
+                if (IsVirtualNetwork(hw.Name)) return;
+
+                lock (_allNets)
+                {
+                    // 维护全部物理网卡的枚举顺序（上限 = 硬上限 + 首选那一台），
+                    // 设备序号由 ResolveNetIndex 按「去掉首选后的第 N 个」推导。
+                    if (_allNets.IndexOf(hw) < 0)
+                    {
+                        if (_allNets.Count >= MultiDeviceKeys.MaxExtraHardLimit + 1) return;
+                        _allNets.Add(hw);
+                    }
+                }
+                // 首选网卡名称：用户指定的优先；自动模式下用持久化的 LastAutoNetwork。
+                _preferredNetName = !string.IsNullOrEmpty(cfg.PreferredNetwork)
+                    ? cfg.PreferredNetwork
+                    : (cfg.LastAutoNetwork ?? "");
+
+                int index = ResolveNetIndex(hw);
+                if (index <= 0) return;
+                if (!enabled.Contains(index)) return;
+
+                // 额外网卡只在慢速扫描时刷新一次，避免和首选网卡抢 I/O
+                if (isSlowScanTick) hw.Update();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[MultiNet] Process {hw.Name} failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// [多网卡] 推导某块网卡在「额外网卡」序列里的设备序号：1 表示 NET2。
+        /// 序列 = 枚举顺序的全部物理网卡，去掉首选网卡；首选网卡本身返回 0。
+        /// </summary>
+        private int ResolveNetIndex(IHardware hw)
+        {
+            lock (_allNets)
+            {
+                if (_allNets.Count == 0) return 0;
+
+                IHardware? preferred = null;
+                if (!string.IsNullOrEmpty(_preferredNetName))
+                {
+                    preferred = _allNets.FirstOrDefault(h => h.Name.Equals(_preferredNetName, StringComparison.OrdinalIgnoreCase));
+                }
+                preferred ??= _cachedNetHw;
+                preferred ??= _allNets[0];
+
+                if (ReferenceEquals(hw, preferred)) return 0;
+
+                int index = 0;
+                foreach (var net in _allNets)
+                {
+                    if (ReferenceEquals(net, preferred)) continue;
+                    index++;
+                    if (ReferenceEquals(net, hw)) return index;
+                }
+                return 0;
+            }
+        }
+
+        /// <summary>按设备序号找额外网卡：1 → NET2。</summary>
+        private IHardware? FindExtraNet(int deviceIndex)
+        {
+            lock (_allNets)
+            {
+                if (_allNets.Count == 0) return null;
+
+                IHardware? preferred = null;
+                if (!string.IsNullOrEmpty(_preferredNetName))
+                {
+                    preferred = _allNets.FirstOrDefault(h => h.Name.Equals(_preferredNetName, StringComparison.OrdinalIgnoreCase));
+                }
+                preferred ??= _cachedNetHw;
+                preferred ??= _allNets[0];
+
+                int index = 0;
+                foreach (var net in _allNets)
+                {
+                    if (ReferenceEquals(net, preferred)) continue;
+                    index++;
+                    if (index == deviceIndex) return net;
+                }
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// [多网卡] 读取额外网卡的指标：NET2.Up / NET2.Down。
+        /// 只读 LHM 的瞬时速率，不做流量累积（累计流量仍只统计首选网卡）。
+        /// </summary>
+        public float? GetExtraNetworkValue(string key, Dictionary<string, float> lastValidMap, object syncLock)
+        {
+            int deviceIndex = MultiDeviceKeys.DeviceIndexOfKey(key);
+            if (deviceIndex <= 0) return null;
+
+            var hw = FindExtraNet(deviceIndex);
+            if (hw == null) return null;
+
+            string leaf = MultiDeviceKeys.LeafOfKey(key);
+            bool isUp = string.Equals(leaf, "Up", StringComparison.OrdinalIgnoreCase);
+            bool isDown = string.Equals(leaf, "Down", StringComparison.OrdinalIgnoreCase);
+            if (!isUp && !isDown) return null;
+
+            string[] keywords = isUp ? _upKW : _downKW;
+            foreach (var s in hw.Sensors)
+            {
+                if (s.SensorType != SensorType.Throughput) continue;
+                if (!keywords.Any(k => SensorMap.Has(s.Name, k))) continue;
+
+                if (s.Value is float v && !float.IsNaN(v))
+                {
+                    lock (syncLock) lastValidMap[key] = v;
+                    return v;
+                }
+                break;
+            }
+
+            lock (syncLock) { if (lastValidMap.TryGetValue(key, out var last)) return last; }
+            return null;
         }
 
         // [新增] 获取当前 IP (带 10秒 缓存)

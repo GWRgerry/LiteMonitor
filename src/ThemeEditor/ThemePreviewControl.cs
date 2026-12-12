@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Controls; // 复用 UIColors 的主题配色
 
 namespace LiteMonitor.ThemeEditor
 {
@@ -27,7 +28,7 @@ namespace LiteMonitor.ThemeEditor
         public ThemePreviewControl()
         {
             DoubleBuffered = true;
-            BackColor = Color.White;
+            BackColor = UIColors.IsLight ? Color.White : UIColors.CardBg;
             BorderStyle = BorderStyle.FixedSingle;
             
             // DPI 缩放支持 - 手动计算内边距
@@ -132,7 +133,8 @@ namespace LiteMonitor.ThemeEditor
             if (_theme == null || _layout == null)
                 return;
 
-            e.Graphics.Clear(Color.FromArgb(245, 245, 245));
+            // 预览画布底色（面板之外的区域）跟随主程序主题
+            e.Graphics.Clear(UIColors.IsLight ? Color.FromArgb(245, 245, 245) : UIColors.MainBg);
 
             Rectangle content = new Rectangle(
                 Padding.Left,

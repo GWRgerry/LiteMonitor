@@ -122,7 +122,7 @@ namespace LiteMonitor.src.Core
                  {
                      double totalGB = (key.IndexOf("MEM", StringComparison.OrdinalIgnoreCase) >= 0) 
                         ? Settings.DetectedRamTotalGB 
-                        : Settings.DetectedGpuVramTotalGB;
+                        : ResolveVramTotalGB(key);
 
                      if (totalGB > 0)
                      {
@@ -157,6 +157,17 @@ namespace LiteMonitor.src.Core
             // 内存百分比、负载、温度、功耗等
 
             return FormatValueAdaptive(v, -1);
+        }
+
+        /// <summary>
+        /// 显存总量（GB）：首选显卡用全局记录值，额外显卡（GPU2.VRAM …）用它自己的记录值。
+        /// 拿不到时回退全局值，避免第二张卡因为没有记录而显示 0 GB。
+        /// </summary>
+        private static double ResolveVramTotalGB(string key)
+        {
+            if (MultiDeviceKeys.TryGetVramTotalGB(key, out double perDevice) && perDevice > 0)
+                return perDevice;
+            return Settings.DetectedGpuVramTotalGB;
         }
 
         private static bool IsPercentUnitOverride(string? userFormat)
@@ -214,7 +225,7 @@ namespace LiteMonitor.src.Core
                 if (Settings.Load().MemoryDisplayMode != 1) return "%";
                 if (context == UnitContext.SettingsPanel || context == UnitContext.SettingsTaskbar) return "{u}";
 
-                double totalGB = (key.IndexOf("MEM", StringComparison.OrdinalIgnoreCase) >= 0) ? Settings.DetectedRamTotalGB : Settings.DetectedGpuVramTotalGB;
+                double totalGB = (key.IndexOf("MEM", StringComparison.OrdinalIgnoreCase) >= 0) ? Settings.DetectedRamTotalGB : ResolveVramTotalGB(key);
                 
                 return (totalGB > 0 && value.HasValue) 
                     ? FormatDataSizeParts((value.Value / 100.0) * totalGB * 1073741824.0, -1).unit 
@@ -571,6 +582,13 @@ namespace LiteMonitor.src.Core
             else if (key == "BAT.Power") max = cfg.RecordedMaxBatPower;
             else if (key == "BAT.Voltage") max = cfg.RecordedMaxBatVoltage;
             else if (key == "BAT.Current") max = cfg.RecordedMaxBatCurrent;
+            else if (MultiDeviceKeys.IsMultiDeviceKey(key))
+            {
+                // [多设备] GPU2.Clock / GPU2.Power / GPU2.Fan / NET2.* / DISK2.* …
+                // 这些键目前共用首选设备学习到的上限（异构双卡会略有偏差，
+                // 但总比 max=1 被截成满条好）。取不到上限时仍返回 0、不画条。
+                max = GetMultiDeviceMax(cfg, key);
+            }
 
             // 上限缺失（旧配置里为 0，或被用户清空）时不画条：原来兜底成 1 会让
             // 11.9V 的电压直接算成 1190% 再截成满条，看起来像真的。
@@ -580,6 +598,27 @@ namespace LiteMonitor.src.Core
             return pct > 1.0 ? 1.0 : pct;
         }
         
+        /// <summary>
+        /// [多设备] 取额外设备键对应的上限：GPU2.Clock → RecordedMaxGpuClock、
+        /// GPU2.Fan → RecordedMaxGpuFan、CPU 之外的其它键返回 0（不画条）。
+        /// </summary>
+        private static float GetMultiDeviceMax(Settings cfg, string key)
+        {
+            string leaf = MultiDeviceKeys.LeafOfKey(key);
+            string category = MultiDeviceKeys.CategoryOfKey(key);
+
+            if (string.Equals(category, "GPU", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.Equals(leaf, "Clock", StringComparison.OrdinalIgnoreCase)) return cfg.RecordedMaxGpuClock;
+                if (string.Equals(leaf, "Power", StringComparison.OrdinalIgnoreCase)) return cfg.RecordedMaxGpuPower;
+                if (string.Equals(leaf, "Fan", StringComparison.OrdinalIgnoreCase)) return cfg.RecordedMaxGpuFan;
+                if (string.Equals(leaf, "Voltage", StringComparison.OrdinalIgnoreCase)) return cfg.RecordedMaxCpuVoltage;
+            }
+
+            // NET / DISK 的速率类指标没有天然上限，不画条（返回 0）
+            return 0f;
+        }
+
         // =========================================================
         // 5. 基础转换
         // =========================================================

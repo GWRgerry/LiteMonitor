@@ -9,10 +9,30 @@ namespace LiteMonitor.src.UI.Controls
 {
     public class LiteTreeView : TreeView
     {
-        private static readonly Brush _selectBgBrush = new SolidBrush(Color.FromArgb(204, 232, 255)); 
-        private static readonly Brush _hoverBrush = new SolidBrush(Color.FromArgb(250, 250, 250)); 
-        private static readonly Pen _linePen = new Pen(Color.FromArgb(240, 240, 240)); 
-        private static readonly Brush _chevronBrush = new SolidBrush(Color.Gray); 
+        // 这些画刷原先都是 static readonly，会在类型首次初始化时固化颜色，导致深色主题不生效；
+        // 改为实例字段，并在构造时按当前 UIColors 生成。
+        private Brush _selectBgBrush = new SolidBrush(Color.FromArgb(204, 232, 255)); 
+        private Brush _hoverBrush = new SolidBrush(Color.FromArgb(250, 250, 250)); 
+        private Pen _linePen = new Pen(Color.FromArgb(240, 240, 240)); 
+        private Brush _chevronBrush = new SolidBrush(Color.Gray); 
+
+        // 按当前主题刷新行背景/分隔线/箭头等中性色（数据色由 GetColorByType 提供，不在这里改）
+        public void ApplyThemeColors()
+        {
+            _selectBgBrush?.Dispose();
+            _hoverBrush?.Dispose();
+            _linePen?.Dispose();
+            _chevronBrush?.Dispose();
+
+            _selectBgBrush = new SolidBrush(UIColors.IsLight ? Color.FromArgb(204, 232, 255) : UIColors.NavSelected);
+            _hoverBrush = new SolidBrush(UIColors.IsLight ? Color.FromArgb(250, 250, 250) : UIColors.NavHover);
+            // 浅色下精确还原旧值（240 分隔线 / Gray 箭头），深色才用主题色
+            _linePen = new Pen(UIColors.IsLight ? Color.FromArgb(240, 240, 240) : UIColors.Border);
+            _chevronBrush = new SolidBrush(UIColors.IsLight ? Color.Gray : UIColors.TextSub);
+
+            this.BackColor = UIColors.CardBg;
+            Invalidate();
+        }
 
         private Font _baseFont;
         private Font _boldFont;
@@ -39,8 +59,9 @@ namespace LiteMonitor.src.UI.Controls
             this.ShowPlusMinus = false; 
             this.FullRowSelect = true;
             this.BorderStyle = BorderStyle.None;
-            this.BackColor = Color.White;
             this.ItemHeight = UIUtils.S(28); 
+
+            ApplyThemeColors();
 
             _baseFont = new Font("Microsoft YaHei UI", 9f);
             _boldFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
@@ -142,7 +163,7 @@ namespace LiteMonitor.src.UI.Controls
 
             if (isSelected) g.FillRectangle(_selectBgBrush, fullRow);
             else if (isHot) g.FillRectangle(_hoverBrush, fullRow);
-            else g.FillRectangle(Brushes.White, fullRow); // 显式擦除背景
+            else using (var bg = new SolidBrush(this.BackColor)) g.FillRectangle(bg, fullRow); // 显式擦除背景（跟随主题底色）
 
             if (!isSelected)
                 g.DrawLine(_linePen, 0, fullRow.Bottom - 1, w, fullRow.Bottom - 1);
@@ -170,7 +191,7 @@ namespace LiteMonitor.src.UI.Controls
             if (e.Node.Tag is ISensor sensor)
             {
                 string maxStr = FormatValue(sensor.Max, sensor.SensorType);
-                TextRenderer.DrawText(g, maxStr, _baseFont, maxRect, Color.DimGray, 
+                TextRenderer.DrawText(g, maxStr, _baseFont, maxRect, UIColors.IsLight ? Color.DimGray : UIColors.TextSub, 
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
 
                 string valStr = FormatValue(sensor.Value, sensor.SensorType);
@@ -184,9 +205,19 @@ namespace LiteMonitor.src.UI.Controls
             Font font;
 
             // 样式选择
-            if (e.Node.Tag is IHardware) { font = _boldFont; txtColor = Color.FromArgb(20, 20, 20); }
-            else if (e.Node.Tag is ISensor) { font = _baseFont; txtColor = Color.Black; }
-            else { font = _boldFont; txtColor = Color.FromArgb(30, 30, 30); }
+            // 浅色下保留原来的三档近黑色（20/0/30），深色下统一用主题正文色
+            if (UIColors.IsLight)
+            {
+                if (e.Node.Tag is IHardware) { font = _boldFont; txtColor = Color.FromArgb(20, 20, 20); }
+                else if (e.Node.Tag is ISensor) { font = _baseFont; txtColor = Color.Black; }
+                else { font = _boldFont; txtColor = Color.FromArgb(30, 30, 30); }
+            }
+            else
+            {
+                if (e.Node.Tag is IHardware) { font = _boldFont; txtColor = UIColors.TextMain; }
+                else if (e.Node.Tag is ISensor) { font = _baseFont; txtColor = UIColors.TextMain; }
+                else { font = _boldFont; txtColor = UIColors.TextMain; }
+            }
 
             int textStartX = chevronRect.Right + UIUtils.S(5);
 
@@ -309,7 +340,7 @@ namespace LiteMonitor.src.UI.Controls
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _baseFont?.Dispose(); _boldFont?.Dispose(); }
+            if (disposing) { _baseFont?.Dispose(); _boldFont?.Dispose(); _selectBgBrush?.Dispose(); _hoverBrush?.Dispose(); _linePen?.Dispose(); _chevronBrush?.Dispose(); }
             base.Dispose(disposing);
         }
     }

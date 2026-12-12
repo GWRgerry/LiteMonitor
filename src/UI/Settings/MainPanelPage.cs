@@ -83,10 +83,82 @@ namespace LiteMonitor.src.UI.SettingsPage
         {
             var group = new LiteSettingsGroup(LanguageManager.T("Menu.Appearance"));
 
+            // [新增] 主题模式相关控件（上游 #667 第 3 条）
+            LiteComboBox? cmbTheme = null;
+            LiteComboBox? cmbDark = null;
+            LiteComboBox? cmbLight = null;
+            LiteHintRow? hintFollow = null;
+
+            // 只在「跟随系统」模式下才允许编辑深浅两套主题；固定模式下置灰但仍可见。
+            // 跟随系统时主题下拉显示当前生效的那个主题，并禁用（改它没有意义）。
+            Action<LiteComboBox, bool> setComboEnabled = (cmb, enabled) =>
+            {
+                // LiteComboBox 是 Panel 包着内层 ComboBox，两层都要设，视觉上才是灰掉的
+                cmb.Enabled = enabled;
+                cmb.Inner.Enabled = enabled;
+            };
+
+            Action syncModeState = () =>
+            {
+                bool follow = ThemeManager.IsFollowSystem(Config);
+
+                if (cmbTheme != null)
+                {
+                    setComboEnabled(cmbTheme, !follow);
+
+                    // 始终让下拉指向「当前真正生效的主题」：跟随时是系统深浅色对应的那个，
+                    // 固定时就是 Config.Skin。这样刚关掉「跟随系统」也不会残留跟随主题。
+                    // 大小写不敏感匹配（Items 是文件名列表，配置里可能有大小写差异）。
+                    string active = ThemeManager.ResolveActiveSkin(Config);
+                    for (int i = 0; i < cmbTheme.Items.Count; i++)
+                    {
+                        if (string.Equals(cmbTheme.Items[i]?.ToString(), active, StringComparison.OrdinalIgnoreCase))
+                        {
+                            cmbTheme.SelectedIndex = i;
+                            break;
+                        }
+                    }
+                }
+                if (cmbDark != null) setComboEnabled(cmbDark, follow);
+                if (cmbLight != null) setComboEnabled(cmbLight, follow);
+                if (hintFollow != null) hintFollow.Visible = follow;
+            };
+
+            // 0. [新增] 跟随系统开关（与固定模式互斥，只写草稿 Config）
+            group.AddToggle(this, "Menu.ThemeModeFollow",
+                () => ThemeManager.IsFollowSystem(Config),
+                v =>
+                {
+                    if (Config == null) return;
+                    Config.SkinMode = v ? "follow" : "fixed";
+                    syncModeState();
+                });
+
             // 1. Theme
-            group.AddCombo(this, "Menu.Theme", ThemeManager.GetAvailableThemes(), 
-                () => Config.Skin, 
-                v => Config.Skin = v);
+            cmbTheme = group.AddCombo(this, "Menu.Theme", ThemeManager.GetAvailableThemes(), 
+                () => ThemeManager.ResolveActiveSkin(Config), 
+                // 跟随系统时不要写回 Skin，免得把用户原来的固定主题记忆冲掉
+                v => { if (Config != null && !ThemeManager.IsFollowSystem(Config)) Config.Skin = v; });
+
+            // 1.1 [新增] 跟随深色用 / 跟随浅色用
+            cmbDark = group.AddCombo(this, "Menu.ThemeDark", ThemeManager.GetAvailableThemes(),
+                () => Config.SkinDark,
+                v => { if (Config != null) Config.SkinDark = v; });
+
+            cmbLight = group.AddCombo(this, "Menu.ThemeLight", ThemeManager.GetAvailableThemes(),
+                () => Config.SkinLight,
+                v => { if (Config != null) Config.SkinLight = v; });
+
+            // 1.2 [新增] 跟随模式提示（只在跟随系统时显示）
+            hintFollow = group.AddHint(LanguageManager.T("Menu.ThemeFollowTip"));
+
+            // 1.3 [新增] 设置页与菜单是否跟随主题（上游 #667 第 1 条）
+            // 只写草稿 Config：UIColors 在设置页构造时按该值套色，因此保存后
+            // 下次打开设置页即生效，不需要重启程序（主面板/任务栏本来就是随主题的）。
+            group.AddToggle(this, "Menu.UiFollowTheme",
+                () => Config?.UiFollowTheme ?? true,
+                v => { if (Config != null) Config.UiFollowTheme = v; });
+            group.AddHint(LanguageManager.T("Menu.UiFollowThemeTip"));
 
             // 2. Orientation
             group.AddComboIndex(this, "Menu.DisplayMode", 
@@ -114,6 +186,10 @@ namespace LiteMonitor.src.UI.SettingsPage
                 scales.Select(s => (s * 100) + "%"),
                 () => (Config.UIScale * 100) + "%",
                 s => Config.UIScale = MetricUtils.ParseDouble(s) / 100.0);
+
+            // 刷新/打开页面时同步三个下拉的可用状态（Config 是草稿，见 SettingsForm）
+            RegisterRefresh(syncModeState);
+            syncModeState();
 
             AddGroupToPage(group);
 

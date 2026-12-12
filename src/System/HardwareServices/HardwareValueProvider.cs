@@ -40,6 +40,8 @@ namespace LiteMonitor.src.SystemServices
         private string _lastPrefDisk = "";
         private string _lastPrefNet = "";
         private string _lastPrefGpu = "";
+        // [多设备] 上一次的多设备启用签名，用于在用户勾选/取消额外设备项时重建映射与预热
+        private string _lastMultiSig = "";
         
         public HardwareValueProvider(Computer c, Settings s, SensorMap map, NetworkManager net, DiskManager disk, FpsCounter fpsCounter,PerformanceCounterManager perfManager, object syncLock, Dictionary<string, float> lastValid)
         {
@@ -70,6 +72,7 @@ namespace LiteMonitor.src.SystemServices
             _lastPrefDisk = _cfg.PreferredDisk;
             _lastPrefNet = _cfg.PreferredNetwork;
             _lastPrefGpu = _cfg.PreferredGpu ?? "";
+            _lastMultiSig = MultiDeviceKeys.BuildEnabledSignature(_cfg);
 
             // 1. 预查找用户指定的首选传感器 (风扇、水泵、主板温度)
             string[] preferredKeys = { "CPU.Fan", "CPU.Pump", "CASE.Fan", "MOBO.Temp" };
@@ -194,6 +197,14 @@ namespace LiteMonitor.src.SystemServices
                 _tickCache.Clear();
 
                 bool gpuChanged = _lastPrefGpu != (_cfg.PreferredGpu ?? "");
+
+                // [多设备] 用户勾选/取消额外显卡项后需要重建映射（GPU2.* 的传感器键随勾选状态生成）
+                bool multiGpuChanged = _lastMultiSig != MultiDeviceKeys.BuildEnabledSignature(_cfg);
+                if (multiGpuChanged)
+                {
+                    _sensorMap.Rebuild(_computer, _cfg);
+                }
+
                 if (gpuChanged)
                 {
                     _sensorMap.Rebuild(_computer, _cfg);
@@ -201,6 +212,7 @@ namespace LiteMonitor.src.SystemServices
 
                 // 自动检测配置变更：如果用户更改了首选风扇/磁盘/显卡，立即自动预热
                 if (gpuChanged ||
+                    multiGpuChanged ||
                     _lastPrefCpuFan != _cfg.PreferredCpuFan ||
                     _lastPrefCpuPump != _cfg.PreferredCpuPump ||
                     _lastPrefCaseFan != _cfg.PreferredCaseFan ||
@@ -465,14 +477,34 @@ namespace LiteMonitor.src.SystemServices
 
                     // 默认分支：处理模糊匹配 (StartsWith/Contains)
                     default:
+                        // [多显卡] GPU2.VRAM 等额外显卡的显存占用：首选显卡仍走上面的精确 case
+                        if (MultiDeviceKeys.CategoryOfKey(key) == "GPU" &&
+                            string.Equals(MultiDeviceKeys.LeafOfKey(key), "VRAM", StringComparison.OrdinalIgnoreCase))
+                        {
+                            result = GetExtraGpuVramPercent(key);
+                            break;
+                        }
+
+                        // [多设备] 额外网卡/硬盘的键（NET2.* / DISK2.*）先交给管理器按设备序号取值，
+                        // 取不到再走下面的通用兜底；首选设备的路径完全不变。
+                        bool isExtraNet = MultiDeviceKeys.CategoryOfKey(key) == "NET";
+                        bool isExtraDisk = MultiDeviceKeys.CategoryOfKey(key) == "DISK";
+
                         if (key.StartsWith("NET"))
                         {
                             if (_manualSensorCache.TryGetValue(key, out var sNet))
                             {
                                 result = sNet.Value;
                             }
+
+                            if (result == null && isExtraNet)
+                            {
+                                // 额外网卡取不到就返回 null（网页端与面板据此不显示），
+                                // 绝不能回退到 GetBestValue，否则 NET2.Up 会显示首选网卡的速率。
+                                result = _networkManager.GetExtraNetworkValue(key, _lastValidMap, _lock);
+                            }
                             
-                            if (result == null)
+                            if (result == null && !isExtraNet)
                             {
                                 result = _networkManager.GetBestValue(key, _computer, _cfg, _lastValidMap, _lock);
                             }
@@ -496,7 +528,14 @@ namespace LiteMonitor.src.SystemServices
                                 result = sDisk.Value;
                             }
 
-                            if (result == null)
+                            if (result == null && isExtraDisk)
+                            {
+                                // 额外硬盘取不到就返回 null，不能回退到首选盘，
+                                // 否则 DISK2.Read 会显示首选盘的读数。
+                                result = _diskManager.GetExtraDiskValue(key, _cfg, _lastValidMap, _lock);
+                            }
+
+                            if (result == null && !isExtraDisk)
                             {
                                 result = _diskManager.GetBestValue(key, _computer, _cfg, _lastValidMap, _lock);
                             }
@@ -553,6 +592,39 @@ namespace LiteMonitor.src.SystemServices
             {
                 if (lockTaken) Monitor.Exit(_lock);
             }
+        }
+
+        /// <summary>
+        /// [多显卡] 额外显卡的显存占用百分比（GPU2.VRAM → GPU2.VRAM.Used / GPU2.VRAM.Total）。
+        ///
+        /// 与首选显卡的 GPU.VRAM 算法一致，区别只在于显存总量按该卡单独记录，
+        /// 否则「容量显示模式」下第二张卡会按第一张卡的容量换算。
+        /// </summary>
+        private float? GetExtraGpuVramPercent(string key)
+        {
+            try
+            {
+                float? used = GetValue(key + ".Used");
+                float? total = GetValue(key + ".Total");
+                if (used.HasValue && total.HasValue && total.Value > 0)
+                {
+                    float u = used.Value;
+                    float t = total.Value;
+                    if (t > 10485760) { u /= 1048576f; t /= 1048576f; }
+                    // 记录该卡的显存总量（GB），供 MetricUtils 的容量显示换算
+                    MultiDeviceKeys.SetVramTotalGB(key, t / 1024f);
+                    return u / t * 100f;
+                }
+
+                // 回退到驱动给的「显存占用百分比」传感器
+                if (_manualSensorCache.TryGetValue(key + ".Load", out var s) && s.Value.HasValue)
+                    return s.Value.Value;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[MultiGPU] VRAM {key} failed: {ex.Message}");
+            }
+            return null;
         }
 
         private float? ReadMoboTemperature(ISensor sensor)

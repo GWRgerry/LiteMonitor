@@ -471,7 +471,10 @@ namespace LiteMonitor.src.SystemServices
             bool needDiskTemp = _cfg.IsAnyEnabled("DISK.Temp");
             bool hasSpecificDisk = !string.IsNullOrEmpty(_cfg.PreferredDisk);
             bool needDiskSpeed = _cfg.IsAnyEnabled("DISK") && (!useCounter || hasSpecificDisk);
-            bool needDisk = forceAll || needDiskSpeed || needDiskTemp;
+            // [多硬盘] 勾选了 DISK2.* 之类的额外盘项时，即使走性能计数器也必须让 LHM 采集，
+            // 否则 ProcessUpdate 根本不会被调用，额外盘永远没有读数。
+            bool needExtraDisk = MultiDeviceKeys.HasEnabledExtraItems(_cfg, "DISK");
+            bool needDisk = forceAll || needDiskSpeed || needDiskTemp || needExtraDisk;
 
             // 判断主板更新需求
             bool needMobo = forceAll ||
@@ -591,11 +594,31 @@ namespace LiteMonitor.src.SystemServices
             // 用户手动选择首选显卡时，严格只刷新该显卡，避免改变既有行为。
             if (_sensorMap.HasExplicitGpuSelection)
             {
-                return ReferenceEquals(hw, activeGpu);
+                // [多显卡] 例外：用户勾选了 GPU2.* 之类的额外显卡项时，那几张卡也要刷新。
+                return ReferenceEquals(hw, activeGpu) || IsExtraGpuEnabled(hw);
             }
 
-            // 自动模式下，除默认显卡外，也刷新实际承载 GPU.* 指标的硬件。
-            return ReferenceEquals(hw, activeGpu) || _sensorMap.IsMappedGpuSensorHardware(hw);
+            // 自动模式下，除默认显卡外，也刷新实际承载 GPU.* / GPU2.* 指标的硬件。
+            return ReferenceEquals(hw, activeGpu) ||
+                   _sensorMap.IsMappedGpuSensorHardware(hw) ||
+                   IsExtraGpuEnabled(hw);
+        }
+
+        /// <summary>
+        /// [多显卡] 该显卡是否属于「已勾选」的额外显卡（GPU2 / GPU3 …）。
+        /// 未勾选时一律返回 false，默认配置下不产生任何额外刷新开销。
+        /// </summary>
+        private bool IsExtraGpuEnabled(IHardware hw)
+        {
+            var enabled = MultiDeviceKeys.GetEnabledDeviceIndexes(_cfg, "GPU");
+            if (enabled.Count == 0) return false;
+
+            var extras = _sensorMap.ExtraGpus;
+            for (int i = 0; i < extras.Count; i++)
+            {
+                if (ReferenceEquals(extras[i], hw)) return enabled.Contains(i + 1);
+            }
+            return false;
         }
 
         private bool ShouldRepairGpuSensorMap()

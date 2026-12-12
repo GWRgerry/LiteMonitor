@@ -298,6 +298,26 @@
     "WebCardStyle": "Webカードスタイル",
     "WebCardClassic": "リング + 数値行",
     "WebCardChart": "履歴グラフ + 指標行",
-    "WebFollowTheme": "Web配色をデスクトップテーマに合わせる"
+    "WebFollowTheme": "Web配色をデスクトップテーマに合わせる",
+    "TaskbarColorsLightSet": "ライトテーマ用の配色",
+    "TaskbarColorsDarkSet": "ダークテーマ用の配色",
+    "BackgroundColorDark": "文字背景色（ダーク）",
+    "LabelColorDark": "項目名（ダーク）",
+    "ValueSafeColorDark": "正常値（ダーク）",
+    "ValueWarnColorDark": "警告値（ダーク）",
+    "ValueCritColorDark": "危険値（ダーク）",
+    "TaskbarPreviewOther": "もう一方の配色をプレビュー",
+    "TaskbarPreviewOtherTip": "プレビューのみで保存されません。OK/適用後に元へ戻ります。",
+    "ThemeMode": "テーマモード",
+    "ThemeModeFixed": "固定テーマ",
+    "ThemeModeFollow": "システムに追従",
+    "ThemeDark": "ダーク時に使う",
+    "ThemeLight": "ライト時に使う",
+    "ThemeFollowTip": "システムに追従するとライト/ダークの切替でテーマが自動変更されます。2 つの項目で使用テーマを指定します。",
+    "UiFollowTheme": "設定画面とメニューもテーマに追従",
+    "UiFollowThemeTip": "オフにすると設定画面は従来の明るい配色のままになります。",
+    "MultiDeviceEnabled": "複数の GPU / NIC / ディスクを表示",
+    "MultiDeviceMaxExtra": "種類ごとの最大追加数",
+    "MultiDeviceTip": "2 台目以降のデバイスは GPU2 / NET2 / DISK2 の項目として追加され、既定では非表示です。「表示項目」で有効化してください。タスクバーには表示されません。"
   }
 }

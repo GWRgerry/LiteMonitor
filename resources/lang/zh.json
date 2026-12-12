@@ -299,6 +299,26 @@
     "WebCardStyle": "网页卡片样式",
     "WebCardClassic": "圆环 + 数值行",
     "WebCardChart": "历史曲线 + 指标行",
-    "WebFollowTheme": "网页配色跟随主程序主题"
+    "WebFollowTheme": "网页配色跟随主程序主题",
+    "TaskbarColorsLightSet": "浅色系统下的配色",
+    "TaskbarColorsDarkSet": "深色系统下的配色",
+    "BackgroundColorDark": "字体背景色（深色）",
+    "LabelColorDark": "监控项名称（深色）",
+    "ValueSafeColorDark": "正常数值（深色）",
+    "ValueWarnColorDark": "告警数值（深色）",
+    "ValueCritColorDark": "严重数值（深色）",
+    "TaskbarPreviewOther": "预览另一套配色",
+    "TaskbarPreviewOtherTip": "⚠️只是临时预览另一套颜色，不会保存；点「确定/应用」后自动复位。",
+    "ThemeMode": "主题模式",
+    "ThemeModeFixed": "固定主题",
+    "ThemeModeFollow": "跟随系统",
+    "ThemeDark": "深色系统用",
+    "ThemeLight": "浅色系统用",
+    "ThemeFollowTip": "⚠️选择「跟随系统」后，系统切换深浅色时自动换成对应主题；两个下拉分别指定用哪个主题。",
+    "UiFollowTheme": "设置页与菜单跟随主题",
+    "UiFollowThemeTip": "⚠️关闭后设置页恢复旧的固定浅色外观；深色主题下设置页、右键菜单、各子窗口都会变成深色。",
+    "MultiDeviceEnabled": "同时显示多显卡/多网卡/多硬盘",
+    "MultiDeviceMaxExtra": "每类最多额外",
+    "MultiDeviceTip": "⚠️开启后，第二台及以后的设备会各自生成一套监控项（GPU2、NET2、DISK2…），默认隐藏，请到「监控项显示」页手动勾选；任务栏不显示这些项。"
   }
 }

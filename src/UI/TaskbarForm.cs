@@ -117,6 +117,17 @@ namespace LiteMonitor
             _timer.Interval = RefreshRate.ForTaskbar(_cfg.RefreshMs);
         }
 
+        /// <summary>
+        /// 立即按当前 Settings 重算任务栏配色并重画（设置页「预览另一套配色」用）。
+        /// ReloadStyle 只读 Settings，不重建布局，代价很小。
+        /// </summary>
+        public void RefreshThemeNow()
+        {
+            TaskbarRenderer.ReloadStyle(_cfg);
+            _bizHelper.ForceRefresh();
+            Invalidate();
+        }
+
         public void ReloadLayout()
         {
             _layout = new HorizontalLayout(ThemeManager.Current, 300, LayoutMode.Taskbar, _cfg);

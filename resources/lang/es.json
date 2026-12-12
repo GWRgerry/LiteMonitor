@@ -297,6 +297,26 @@
     "WebCardStyle": "Estilo de tarjetas web",
     "WebCardClassic": "Anillo + filas",
     "WebCardChart": "Gráfico + métricas",
-    "WebFollowTheme": "Colores web según el tema del escritorio"
+    "WebFollowTheme": "Colores web según el tema del escritorio",
+    "TaskbarColorsLightSet": "Colores para tema claro",
+    "TaskbarColorsDarkSet": "Colores para tema oscuro",
+    "BackgroundColorDark": "Fondo del texto (oscuro)",
+    "LabelColorDark": "Nombre del elemento (oscuro)",
+    "ValueSafeColorDark": "Valor normal (oscuro)",
+    "ValueWarnColorDark": "Valor de aviso (oscuro)",
+    "ValueCritColorDark": "Valor crítico (oscuro)",
+    "TaskbarPreviewOther": "Vista previa del otro juego",
+    "TaskbarPreviewOtherTip": "Solo vista previa, no se guarda. Se restablece tras Aceptar/Aplicar.",
+    "ThemeMode": "Modo de tema",
+    "ThemeModeFixed": "Tema fijo",
+    "ThemeModeFollow": "Seguir al sistema",
+    "ThemeDark": "Para sistema oscuro",
+    "ThemeLight": "Para sistema claro",
+    "ThemeFollowTip": "Al seguir al sistema el tema cambia automáticamente; las dos listas eligen qué tema usar.",
+    "UiFollowTheme": "Ajustes y menús siguen el tema",
+    "UiFollowThemeTip": "Desactivado: los ajustes mantienen el aspecto claro. Con tema oscuro, ventanas y menús también.",
+    "MultiDeviceEnabled": "Mostrar todas las GPU / NIC / discos",
+    "MultiDeviceMaxExtra": "Máx. extra por tipo",
+    "MultiDeviceTip": "Cada dispositivo extra crea sus propios valores (GPU2, NET2, DISK2...), ocultos por defecto. La barra de tareas nunca los muestra."
   }
 }
