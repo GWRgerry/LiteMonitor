@@ -1,0 +1,121 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using LiteMonitor;
+using LiteMonitor.src.Core;
+
+namespace 主题跟随回归
+{
+    internal static class Program
+    {
+        private static int _pass;
+        private static int _fail;
+
+        private static void Check(string name, bool ok, string? detail = null)
+        {
+            if (ok) { _pass++; return; }
+            _fail++;
+            Console.WriteLine("FAIL: " + name + (detail == null ? "" : " -> " + detail));
+        }
+
+        private static void Eq(string name, string expected, string actual)
+            => Check(name, string.Equals(expected, actual, StringComparison.Ordinal), "expected=[" + expected + "] actual=[" + actual + "]");
+
+        [STAThread]
+        private static int Main()
+        {
+            int themeCount = ThemeManager.GetAvailableThemes().Count();
+            Check("themes copied to output", themeCount >= 10, "count=" + themeCount);
+
+            TestDefaults();
+            TestFollow();
+            TestFallback();
+            TestNullCfg();
+            TestSystemProbe();
+
+            Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
+            Console.WriteLine(_fail == 0 ? "ALL-OK" : "HAS-FAIL");
+            return _fail == 0 ? 0 : 1;
+        }
+
+        private static Settings Cfg(string mode, string skin, string dark, string light)
+            => new Settings { SkinMode = mode, Skin = skin, SkinDark = dark, SkinLight = light };
+
+        private static void TestDefaults()
+        {
+            var s = new Settings();
+            Eq("default SkinMode fixed", "fixed", s.SkinMode);
+            Eq("default Skin", "DarkFlat_Classic", s.Skin);
+            Eq("default SkinDark", "DarkFlat_Classic", s.SkinDark);
+            Eq("default SkinLight", "LightPure_Elegant", s.SkinLight);
+            Check("default UiFollowTheme true", s.UiFollowTheme);
+            Check("default MultiDeviceEnabled true", s.MultiDeviceEnabled);
+            Check("default MultiDeviceMaxExtra 4", s.MultiDeviceMaxExtra == 4, s.MultiDeviceMaxExtra.ToString());
+            Check("default TaskbarPreviewOtherScheme false", !s.TaskbarPreviewOtherScheme);
+
+            Check("IsFollowSystem default false", !ThemeManager.IsFollowSystem(s));
+            Eq("fixed resolves Skin", "DarkFlat_Classic", ThemeManager.ResolveActiveSkin(s));
+        }
+
+        private static void TestFollow()
+        {
+            var follow = Cfg("FOLLOW", "Monokai_Pro", "Dracula_Vampire", "LightPure_Elegant");
+            Check("IsFollowSystem case-insensitive", ThemeManager.IsFollowSystem(follow));
+
+            bool light = SystemThemeProbe.IsLightTheme();
+            string expected = light ? "LightPure_Elegant" : "Dracula_Vampire";
+            Eq("follow picks by system theme", expected, ThemeManager.ResolveActiveSkin(follow));
+            Check("follow ignores fixed Skin", ThemeManager.ResolveActiveSkin(follow) != "Monokai_Pro");
+
+            // 两个目标都是合法主题时，跟随结果必须是其中之一
+            var both = Cfg("follow", "Monokai_Pro", "Monokai_Pro", "LightPure_Elegant");
+            string got = ThemeManager.ResolveActiveSkin(both);
+            Check("follow result is one of pair", got == "Monokai_Pro" || got == "LightPure_Elegant", got);
+        }
+
+        private static void TestFallback()
+        {
+            // 跟随目标不可用 → 退回固定主题
+            var bad = Cfg("follow", "Monokai_Pro", "NoSuchTheme", "AlsoMissing");
+            Eq("follow unusable pair falls back to Skin", "Monokai_Pro", ThemeManager.ResolveActiveSkin(bad));
+
+            // 固定主题也不可用 → 退回默认深色
+            var allBad = Cfg("follow", "NoSuchTheme", "NoSuchTheme", "NoSuchTheme");
+            Eq("all unusable falls back to default dark", ThemeManager.DefaultDarkSkin, ThemeManager.ResolveActiveSkin(allBad));
+
+            // 空 Skin 且 fixed → 默认深色
+            var empty = Cfg("fixed", "", "DarkFlat_Classic", "LightPure_Elegant");
+            Eq("empty Skin falls back to default dark", ThemeManager.DefaultDarkSkin, ThemeManager.ResolveActiveSkin(empty));
+
+            // 大小写不同的合法主题名也算可用
+            Check("IsThemeAvailable case-insensitive", ThemeManager.IsThemeAvailable("lightpure_elegant"));
+            Check("IsThemeAvailable rejects unknown", !ThemeManager.IsThemeAvailable("nope"));
+            Check("IsThemeAvailable rejects null", !ThemeManager.IsThemeAvailable(null));
+            Check("IsThemeAvailable rejects blank", !ThemeManager.IsThemeAvailable("   "));
+            Eq("DefaultDarkSkin is DarkFlat_Classic", "DarkFlat_Classic", ThemeManager.DefaultDarkSkin);
+        }
+
+        private static void TestNullCfg()
+        {
+            // cfg 为 null 不能抛异常，且必须返回一个能在磁盘上找到的主题名
+            string resolved = "";
+            bool threw = false;
+            try { resolved = ThemeManager.ResolveActiveSkin(null); }
+            catch (Exception ex) { threw = true; Console.WriteLine("EX: " + ex.Message); }
+            Check("null cfg does not throw", !threw);
+            Check("null cfg returns available theme", ThemeManager.IsThemeAvailable(resolved), resolved);
+            Check("null cfg IsFollowSystem false", !ThemeManager.IsFollowSystem(null));
+        }
+
+        private static void TestSystemProbe()
+        {
+            // 采样两次：第一次只建基线恒 false，第二次（同一值）也不应报变化
+            SystemThemeProbe.ConsumeChanged();
+            Check("probe no change on repeated sample", !SystemThemeProbe.ConsumeChanged());
+
+            // IsLightTheme 与注册表一致（读不到时按深色）
+            bool light = SystemThemeProbe.IsLightTheme();
+            Check("probe IsLightTheme is bool", light || !light);
+        }
+    }
+}

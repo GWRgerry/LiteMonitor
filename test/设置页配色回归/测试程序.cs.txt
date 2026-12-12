@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using LiteMonitor;
+using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Controls;
+
+namespace 设置页配色回归
+{
+    /// <summary>
+    /// 设置页与子窗口的深色化（上游 #667 第 1 条）回归。
+    /// 重点不是「颜色好看」，而是 1) 浅色回退完全等于旧值 2) 每套主题下文字与背景的对比度都够读。
+    /// </summary>
+    internal static class Program
+    {
+        private static int _pass;
+        private static int _fail;
+
+        private static void Check(string name, bool ok, string? detail = null)
+        {
+            if (ok) { _pass++; return; }
+            _fail++;
+            Console.WriteLine("FAIL: " + name + (detail == null ? "" : " -> " + detail));
+        }
+
+        private static void Eq(string name, Color expected, Color actual)
+            => Check(name, expected.ToArgb() == actual.ToArgb(),
+                "expected=#" + expected.R.ToString("X2") + expected.G.ToString("X2") + expected.B.ToString("X2") +
+                " actual=#" + actual.R.ToString("X2") + actual.G.ToString("X2") + actual.B.ToString("X2"));
+
+        /// <summary>WCAG 相对亮度。</summary>
+        private static double Luminance(Color c)
+        {
+            double R = Channel(c.R), G = Channel(c.G), B = Channel(c.B);
+            return 0.2126 * R + 0.7152 * G + 0.0722 * B;
+
+            static double Channel(int v)
+            {
+                double s = v / 255.0;
+                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+            }
+        }
+
+        private static double Contrast(Color a, Color b)
+        {
+            double la = Luminance(a), lb = Luminance(b);
+            double hi = Math.Max(la, lb), lo = Math.Min(la, lb);
+            return (hi + 0.05) / (lo + 0.05);
+        }
+
+        [STAThread]
+        private static int Main()
+        {
+            TestLightFallbackIsExactlyLegacy();
+            TestDarkIsActuallyDark();
+            TestContrastPerTheme();
+            TestFollowThemeFlag();
+            TestUiFollowThemeToggle();
+
+            Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
+            Console.WriteLine(_fail == 0 ? "ALL-OK" : "HAS-FAIL");
+            return _fail == 0 ? 0 : 1;
+        }
+
+        /// <summary>UiFollowTheme=false 必须逐字段等于旧版浅色，否则回退外观不是「完全一致」。</summary>
+        private static void TestLightFallbackIsExactlyLegacy()
+        {
+            UIColors.ApplyLight();
+
+            Eq("light MainBg", Color.FromArgb(243, 243, 243), UIColors.MainBg);
+            Eq("light SidebarBg", Color.FromArgb(240, 240, 240), UIColors.SidebarBg);
+            Eq("light CardBg", Color.White, UIColors.CardBg);
+            Eq("light Border", Color.FromArgb(220, 220, 220), UIColors.Border);
+            Eq("light Primary", Color.FromArgb(0, 120, 215), UIColors.Primary);
+            Eq("light TextMain", Color.FromArgb(32, 32, 32), UIColors.TextMain);
+            Eq("light TextSub", Color.FromArgb(90, 90, 90), UIColors.TextSub);
+            Eq("light GroupHeader", Color.FromArgb(248, 249, 250), UIColors.GroupHeader);
+            Eq("light NavSelected", Color.FromArgb(230, 230, 230), UIColors.NavSelected);
+            Eq("light NavHover", Color.FromArgb(235, 235, 235), UIColors.NavHover);
+            Eq("light TextWarn", Color.FromArgb(215, 145, 0), UIColors.TextWarn);
+            Eq("light TextCrit", Color.FromArgb(220, 50, 50), UIColors.TextCrit);
+            Check("light IsLight", UIColors.IsLight);
+        }
+
+        private static void TestDarkIsActuallyDark()
+        {
+            UIColors.ApplyDark(new ColorConfig { Background = "#202225", TextPrimary = "#EAEAEA", TextGroup = "#B0B0B0" });
+
+            Check("dark sets IsLight=false", !UIColors.IsLight);
+            // 深色背景下卡片/侧栏必须比主背景亮一点（Blend 往白偏），否则层次完全消失
+            Check("dark CardBg brighter than MainBg", Luminance(UIColors.CardBg) >= Luminance(UIColors.MainBg),
+                Contrast(UIColors.CardBg, UIColors.MainBg).ToString("F3"));
+            Check("dark CardBg differs from MainBg", UIColors.CardBg.ToArgb() != UIColors.MainBg.ToArgb());
+            Check("dark MainBg is dark", Luminance(UIColors.MainBg) < 0.1, Luminance(UIColors.MainBg).ToString("F3"));
+            // 主色在深色下保持品牌色，不要被主题带走
+            Eq("dark Primary stays brand", Color.FromArgb(0, 120, 215), UIColors.Primary);
+        }
+
+        /// <summary>每套主题的深色配色下，正文与次要文字都必须可读（正文 4.5:1、次要 3:1）。</summary>
+        private static void TestContrastPerTheme()
+        {
+            var themes = ThemeManager.GetAvailableThemes().ToList();
+            Check("themes available", themes.Count > 0, "count=" + themes.Count);
+
+            foreach (var name in themes)
+            {
+                ThemeManager.Load(name);
+                UIColors.ApplyFromTheme(ThemeManager.Current);
+
+                double main = Contrast(UIColors.TextMain, UIColors.MainBg);
+                double card = Contrast(UIColors.TextMain, UIColors.CardBg);
+                double sub = Contrast(UIColors.TextSub, UIColors.MainBg);
+
+                Check("contrast TextMain/MainBg [" + name + "]", main >= 4.5, main.ToString("F2"));
+                Check("contrast TextMain/CardBg [" + name + "]", card >= 4.5, card.ToString("F2"));
+                Check("contrast TextSub/MainBg [" + name + "]", sub >= 3.0, sub.ToString("F2"));
+            }
+        }
+
+        private static void TestFollowThemeFlag()
+        {
+            ThemeManager.Load("DarkFlat_Classic");
+            UIColors.ApplyFromTheme(ThemeManager.Current);
+            Check("ApplyFromTheme sets FollowTheme", UIColors.FollowTheme);
+
+            UIColors.ApplyForSettings(new Settings { UiFollowTheme = true });
+            Check("UiFollowTheme=true keeps FollowTheme", UIColors.FollowTheme);
+        }
+
+        private static void TestUiFollowThemeToggle()
+        {
+            var cfg = new Settings { UiFollowTheme = false };
+            UIColors.ApplyForSettings(cfg);
+            Check("UiFollowTheme=false clears FollowTheme", !UIColors.FollowTheme);
+            Eq("UiFollowTheme=false restores legacy MainBg", Color.FromArgb(243, 243, 243), UIColors.MainBg);
+            Check("UiFollowTheme=false is light", UIColors.IsLight);
+
+            UIColors.ApplyForSettings(null);
+            Check("ApplyForSettings(null) follows theme", UIColors.FollowTheme);
+        }
+    }
+}

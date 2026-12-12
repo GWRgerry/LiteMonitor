@@ -1,0 +1,221 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using LiteMonitor;
+using LiteMonitor.src.Core;
+
+namespace 多设备键回归
+{
+    internal static class Program
+    {
+        private static int _pass;
+        private static int _fail;
+
+        private static void Check(string name, bool ok, string? detail = null)
+        {
+            if (ok) { _pass++; return; }
+            _fail++;
+            Console.WriteLine("FAIL: " + name + (detail == null ? "" : " -> " + detail));
+        }
+
+        private static void Eq(string name, string expected, string actual)
+            => Check(name, string.Equals(expected, actual, StringComparison.Ordinal), "expected=[" + expected + "] actual=[" + actual + "]");
+
+        private static void EqInt(string name, int expected, int actual)
+            => Check(name, expected == actual, "expected=" + expected + " actual=" + actual);
+
+        [STAThread]
+        private static int Main()
+        {
+            TestDevicePrefix();
+            TestTryParse();
+            TestHeads();
+            TestRebase();
+            TestSortIndex();
+            TestNormalizeMaxKey();
+            TestResolveExtraCount();
+            TestHasEnabledExtraItems();
+            TestSignature();
+            TestExpandKeys();
+            TestVramTotals();
+
+            Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
+            Console.WriteLine(_fail == 0 ? "ALL-OK" : "HAS-FAIL");
+            return _fail == 0 ? 0 : 1;
+        }
+
+        private static void TestDevicePrefix()
+        {
+            Eq("prefix GPU idx0", "GPU", MultiDeviceKeys.DevicePrefix("GPU", 0));
+            Eq("prefix GPU idx1", "GPU2", MultiDeviceKeys.DevicePrefix("GPU", 1));
+            Eq("prefix DISK idx2", "DISK3", MultiDeviceKeys.DevicePrefix("DISK", 2));
+            Eq("prefix NET idx4", "NET5", MultiDeviceKeys.DevicePrefix("NET", 4));
+            Eq("prefix negative idx", "CPU", MultiDeviceKeys.DevicePrefix("CPU", -3));
+            Eq("prefix empty category", "", MultiDeviceKeys.DevicePrefix("", 2));
+        }
+
+        private static void TestTryParse()
+        {
+            Check("parse GPU2.Load", MultiDeviceKeys.TryParseMultiDeviceKey("GPU2.Load", out string c1, out int i1) && c1 == "GPU" && i1 == 1, c1 + "/" + i1);
+            Check("parse NET3.Down", MultiDeviceKeys.TryParseMultiDeviceKey("NET3.Down", out string c2, out int i2) && c2 == "NET" && i2 == 2, c2 + "/" + i2);
+            Check("parse DISK9.Temp", MultiDeviceKeys.TryParseMultiDeviceKey("DISK9.Temp", out string c3, out int i3) && c3 == "DISK" && i3 == 8, c3 + "/" + i3);
+            Check("parse lowercase gpu2", MultiDeviceKeys.TryParseMultiDeviceKey("gpu2.load", out string c4, out int i4) && c4 == "GPU" && i4 == 1, c4 + "/" + i4);
+            Check("parse head only GPU2", MultiDeviceKeys.TryParseMultiDeviceKey("GPU2", out string c5, out int i5) && c5 == "GPU" && i5 == 1, c5 + "/" + i5);
+
+            Check("reject GPU.Load", !MultiDeviceKeys.TryParseMultiDeviceKey("GPU.Load", out _, out _));
+            Check("reject GPU1.Load", !MultiDeviceKeys.TryParseMultiDeviceKey("GPU1.Load", out _, out _));
+            Check("reject CPU2.Load", !MultiDeviceKeys.TryParseMultiDeviceKey("CPU2.Load", out _, out _));
+            Check("reject BAT12.Percent", !MultiDeviceKeys.TryParseMultiDeviceKey("BAT12.Percent", out _, out _));
+            Check("reject null", !MultiDeviceKeys.TryParseMultiDeviceKey(null, out _, out _));
+            Check("reject empty", !MultiDeviceKeys.TryParseMultiDeviceKey("", out _, out _));
+
+            Check("IsMultiDeviceKey GPU2.Temp", MultiDeviceKeys.IsMultiDeviceKey("GPU2.Temp"));
+            Check("IsMultiDeviceKey GPU.Temp false", !MultiDeviceKeys.IsMultiDeviceKey("GPU.Temp"));
+            EqInt("DeviceIndexOfKey GPU2", 1, MultiDeviceKeys.DeviceIndexOfKey("GPU2.Power"));
+            EqInt("DeviceIndexOfKey GPU (0)", 0, MultiDeviceKeys.DeviceIndexOfKey("GPU.Power"));
+            EqInt("DeviceIndexOfKey null", 0, MultiDeviceKeys.DeviceIndexOfKey(null));
+            Eq("CategoryOfKey NET4.Up", "NET", MultiDeviceKeys.CategoryOfKey("NET4.Up"));
+            Eq("CategoryOfKey CPU.Load", "", MultiDeviceKeys.CategoryOfKey("CPU.Load"));
+        }
+
+        private static void TestHeads()
+        {
+            Eq("head GPU2.Load", "GPU2", MultiDeviceKeys.HeadOfKey("GPU2.Load"));
+            Eq("head GPU.Load", "GPU", MultiDeviceKeys.HeadOfKey("GPU.Load"));
+            Eq("head no dot", "FPS", MultiDeviceKeys.HeadOfKey("FPS"));
+            Eq("head null", "", MultiDeviceKeys.HeadOfKey(null));
+        }
+
+        private static void TestRebase()
+        {
+            Eq("rebase GPU.Load 1", "GPU2.Load", MultiDeviceKeys.RebaseKey("GPU.Load", 1));
+            Eq("rebase DISK.Temp 3", "DISK4.Temp", MultiDeviceKeys.RebaseKey("DISK.Temp", 3));
+            Eq("rebase idx0 unchanged", "GPU.Load", MultiDeviceKeys.RebaseKey("GPU.Load", 0));
+            Eq("rebase CPU.Load unchanged", "CPU.Load", MultiDeviceKeys.RebaseKey("CPU.Load", 2));
+            Eq("rebase null", "", MultiDeviceKeys.RebaseKey(null, 1));
+            Eq("rebase trailing dot no suffix", "GPU.", MultiDeviceKeys.RebaseKey("GPU.", 1));
+        }
+
+        private static void TestSortIndex()
+        {
+            EqInt("sort GPU.Load 0", 301, MultiDeviceKeys.KeySortIndex("GPU.Load", 0));
+            EqInt("sort GPU.Load 1", 311, MultiDeviceKeys.KeySortIndex("GPU.Load", 1));
+            EqInt("sort DISK.Temp 2", 623, MultiDeviceKeys.KeySortIndex("DISK.Temp", 2));
+            EqInt("sort NET.Up 1", 711, MultiDeviceKeys.KeySortIndex("NET.Up", 1));
+            EqInt("sort unknown", 0, MultiDeviceKeys.KeySortIndex("CPU.Load", 1));
+            EqInt("sort negative index", 301, MultiDeviceKeys.KeySortIndex("GPU.Load", -5));
+        }
+
+        private static void TestNormalizeMaxKey()
+        {
+            Eq("normalize GPU2.Clock", "GPU.Clock", MultiDeviceKeys.NormalizeMaxKey("GPU2.Clock"));
+            Eq("normalize GPU.Clock unchanged", "GPU.Clock", MultiDeviceKeys.NormalizeMaxKey("GPU.Clock"));
+            Eq("normalize NET3.Down", "NET.Down", MultiDeviceKeys.NormalizeMaxKey("NET3.Down"));
+            Eq("normalize CPU.Load unchanged", "CPU.Load", MultiDeviceKeys.NormalizeMaxKey("CPU.Load"));
+            Eq("normalize head only", "GPU", MultiDeviceKeys.NormalizeMaxKey("GPU2"));
+            Eq("normalize null", "", MultiDeviceKeys.NormalizeMaxKey(null));
+        }
+
+        private static void TestResolveExtraCount()
+        {
+            EqInt("count enabled 2dev cap4", 1, MultiDeviceKeys.ResolveExtraCount(true, 4, 2));
+            EqInt("count enabled 5dev cap4", 4, MultiDeviceKeys.ResolveExtraCount(true, 4, 5));
+            EqInt("count enabled 1dev", 0, MultiDeviceKeys.ResolveExtraCount(true, 4, 1));
+            EqInt("count enabled 0dev", 0, MultiDeviceKeys.ResolveExtraCount(true, 4, 0));
+            EqInt("count disabled", 0, MultiDeviceKeys.ResolveExtraCount(false, 4, 5));
+            EqInt("count cap0", 0, MultiDeviceKeys.ResolveExtraCount(true, 0, 5));
+            EqInt("count cap negative", 0, MultiDeviceKeys.ResolveExtraCount(true, -3, 5));
+            EqInt("count cap over hard limit", MultiDeviceKeys.MaxExtraHardLimit, MultiDeviceKeys.ResolveExtraCount(true, 99, 20));
+            EqInt("hardLimit is 8", 8, MultiDeviceKeys.MaxExtraHardLimit);
+        }
+
+        private static Settings BuildCfg(int maxExtra, bool enabled, params string[] keys)
+        {
+            var cfg = new Settings();
+            cfg.MultiDeviceEnabled = enabled;
+            cfg.MultiDeviceMaxExtra = maxExtra;
+            cfg.MonitorItems = new List<MonitorItemConfig>();
+            foreach (var k in keys)
+            {
+                cfg.MonitorItems.Add(new MonitorItemConfig { Key = k, VisibleInPanel = true, VisibleInTaskbar = false });
+            }
+            return cfg;
+        }
+
+        private static void TestHasEnabledExtraItems()
+        {
+            var none = BuildCfg(4, true, "GPU.Load", "CPU.Load");
+            Check("no extra items", !MultiDeviceKeys.HasEnabledExtraItems(none, "GPU"));
+
+            var withGpu = BuildCfg(4, true, "GPU.Load", "GPU2.Load");
+            Check("has GPU extra", MultiDeviceKeys.HasEnabledExtraItems(withGpu, "GPU"));
+            Check("no NET extra", !MultiDeviceKeys.HasEnabledExtraItems(withGpu, "NET"));
+
+            // 隐藏的多设备项不算「已启用」，否则默认配置也会去轮询
+            var hidden = BuildCfg(4, true, "GPU.Load", "GPU2.Load");
+            hidden.MonitorItems[1].VisibleInPanel = false;
+            hidden.MonitorItems[1].VisibleInTaskbar = false;
+            Check("hidden extra not counted", !MultiDeviceKeys.HasEnabledExtraItems(hidden, "GPU"));
+
+            // 只勾任务栏也算启用
+            var tbOnly = BuildCfg(4, true, "GPU2.Load");
+            tbOnly.MonitorItems[0].VisibleInPanel = false;
+            tbOnly.MonitorItems[0].VisibleInTaskbar = true;
+            Check("taskbar-only counts", MultiDeviceKeys.HasEnabledExtraItems(tbOnly, "GPU"));
+
+            Check("null cfg", !MultiDeviceKeys.HasEnabledExtraItems(null, "GPU"));
+            Check("empty category", !MultiDeviceKeys.HasEnabledExtraItems(withGpu, ""));
+            Check("unknown category", !MultiDeviceKeys.HasEnabledExtraItems(withGpu, "CPU"));
+        }
+
+        private static void TestSignature()
+        {
+            var s1 = BuildCfg(4, true, "GPU.Load");
+            Eq("signature none", "0004", MultiDeviceKeys.BuildEnabledSignature(s1));
+
+            var s2 = BuildCfg(2, true, "GPU2.Load", "DISK2.Read");
+            Eq("signature gpu+disk cap2", "1012", MultiDeviceKeys.BuildEnabledSignature(s2));
+
+            var s3 = BuildCfg(4, false, "GPU2.Load");
+            Eq("signature disabled keeps 0 limit", "0000", MultiDeviceKeys.BuildEnabledSignature(s3));
+
+            Eq("signature null", "0000", MultiDeviceKeys.BuildEnabledSignature(null));
+        }
+
+        private static void TestExpandKeys()
+        {
+            var empty = MultiDeviceKeys.ExpandKeys(null, 2);
+            Check("expand null empty", empty.Count == 0);
+
+            var zero = MultiDeviceKeys.ExpandKeys(new[] { "GPU.Load", "CPU.Load" }, 0);
+            Check("expand 0 extras keeps base only", zero.Count == 2 && zero.All(k => !MultiDeviceKeys.IsMultiDeviceKey(k.Key)));
+
+            var two = MultiDeviceKeys.ExpandKeys(new[] { "GPU.Load", "CPU.Load" }, 2);
+            var keys = two.Select(k => k.Key).ToList();
+            Eq("expand count", "4", keys.Count.ToString());
+            Check("expand order", keys.SequenceEqual(new[] { "GPU.Load", "GPU2.Load", "GPU3.Load", "CPU.Load" }), string.Join(",", keys));
+            Check("expand extra sort", two.First(k => k.Key == "GPU3.Load").SortIndex == 301 + 20);
+
+            var custom = MultiDeviceKeys.ExpandKeys(new[] { "NET.Up" }, 1, k => 900);
+            Check("expand custom sort base", custom[0].SortIndex == 900);
+            Check("expand custom sort extra", custom[1].Key == "NET2.Up" && custom[1].SortIndex == 910);
+
+            var clamped = MultiDeviceKeys.ExpandKeys(new[] { "NO_EXTRA_CATEGORY.Load" }, 20);
+            Check("expand ignores non-device category", clamped.Count == 1);
+
+            var mixed = new List<string> { "GPU.Temp" };
+            var nulls = MultiDeviceKeys.ExpandKeys(mixed, 1);
+            Check("expand skips null/empty", nulls.Count == 2);
+        }
+
+        private static void TestVramTotals()
+        {
+            MultiDeviceKeys.SetVramTotalGB("GPU2.VRAM", 8);
+            Check("vram get gpu2", MultiDeviceKeys.TryGetVramTotalGB("GPU2.VRAM", out double t) && Math.Abs(t - 8) < 0.001, t.ToString());
+            Check("vram gpu3 unknown", !MultiDeviceKeys.TryGetVramTotalGB("GPU3.VRAM", out _));
+            Check("vram base key rejected", !MultiDeviceKeys.TryGetVramTotalGB("GPU.VRAM", out _));
+            MultiDeviceKeys.SetVramTotalGB("GPU2.VRAM", 0);
+            Check("vram zero ignored", MultiDeviceKeys.TryGetVramTotalGB("GPU2.VRAM", out double still) && Math.Abs(still - 8) < 0.001);
+        }
+    }
+}

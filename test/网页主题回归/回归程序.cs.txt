@@ -14,10 +14,14 @@ namespace 网页主题回归
         private static int _pass;
         private static int _fail;
 
-        private static void Check(string name, bool ok)
+        private static void Check(string name, bool ok, string? detail = null)
         {
             if (ok) { _pass++; }
-            else { _fail++; Console.WriteLine("FAIL: " + name); }
+            else
+            {
+                _fail++;
+                Console.WriteLine("FAIL: " + name + (detail == null ? "" : " -> " + detail));
+            }
         }
 
         private static void CheckEq(string name, string actual, string expected)
@@ -43,6 +47,8 @@ namespace 网页主题回归
             TestBuildNull();
             TestInvalidColors();
             TestToCssVars();
+            TestWebUiGridNormalize();
+            TestWebUiChartNormalize();
 
             Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
             Console.WriteLine(_fail == 0 ? "ALL-OK" : "HAS-FAILURE");
@@ -216,6 +222,83 @@ namespace 网页主题回归
 
             var nullVars = WebThemePalette.ToCssVars(null!);
             Check("css 传 null 仍返回 8 项默认", nullVars.Count == 8 && nullVars[0].Value == "#09090b");
+        }
+
+        /// <summary>卡片网格字段：行列夹取、跨度串校验与清洗。</summary>
+        private static void TestWebUiGridNormalize()
+        {
+            var cfg = new WebUiConfig();
+            Check("默认 autoFit 开启", cfg.AutoFit);
+            Check("默认 GridCols=0（自动）", cfg.GridCols == 0);
+            Check("默认 GridRows=0（自动）", cfg.GridRows == 0);
+            Check("默认跨度为空", cfg.CardSpans.Count == 0);
+
+            // 行列越界夹取到 0..8
+            var c2 = new WebUiConfig { GridCols = 99, GridRows = -5 };
+            Check("用户 #667 行列夹取返回成功", c2.Normalize(out _));
+            Check("GridCols 夹到 8", c2.GridCols == 8);
+            Check("GridRows 夹到 0", c2.GridRows == 0);
+
+            // 跨度串：合法保留，非法丢弃
+            var c3 = new WebUiConfig
+            {
+                CardSpans = new Dictionary<string, string>
+                {
+                    { "CPU", "2x1" },      // 合法
+                    { "GPU", "4x4" },      // 合法
+                    { "DISK", "5x1" },     // 越界 → 丢
+                    { "NET", "2X1" },      // 大写 X → 小写化后合法
+                    { "BAT", "2x" },       // 长度不符 → 丢
+                    { "", "1x1" },         // 空 key → 丢
+                    { "FPS", "abc" },      // 非数字 → 丢
+                }
+            };
+            Check("跨度清洗返回成功", c3.Normalize(out _));
+            Check("保留 CPU 2x1", c3.CardSpans.TryGetValue("CPU", out var s1) && s1 == "2x1", s1 ?? "null");
+            Check("保留 GPU 4x4", c3.CardSpans.TryGetValue("GPU", out var s2) && s2 == "4x4", s2 ?? "null");
+            Check("大写 X 归一成小写", c3.CardSpans.TryGetValue("NET", out var s3) && s3 == "2x1", s3 ?? "null");
+            Check("越界 5x1 被丢弃", !c3.CardSpans.ContainsKey("DISK"));
+            Check("残缺串被丢弃", !c3.CardSpans.ContainsKey("BAT"));
+            Check("空 key 被丢弃", !c3.CardSpans.ContainsKey(""));
+            Check("非数字被丢弃", !c3.CardSpans.ContainsKey("FPS"));
+        }
+
+        /// <summary>折线图字段：点数夹取、每卡曲线清洗与去重。</summary>
+        private static void TestWebUiChartNormalize()
+        {
+            var cfg = new WebUiConfig();
+            Check("默认 ChartPoints=60", cfg.ChartPoints == 60);
+            Check("默认曲线表为空", cfg.ChartMetrics.Count == 0);
+
+            var c1 = new WebUiConfig { ChartPoints = 999 };
+            Check("点数上界清洗成功", c1.Normalize(out _));
+            Check("ChartPoints 夹到 240", c1.ChartPoints == 240, c1.ChartPoints.ToString());
+
+            var c2 = new WebUiConfig { ChartPoints = 1 };
+            Check("点数下界清洗成功", c2.Normalize(out _));
+            Check("ChartPoints 夹到 8", c2.ChartPoints == 8, c2.ChartPoints.ToString());
+
+            var c3 = new WebUiConfig
+            {
+                ChartMetrics = new Dictionary<string, List<string>>
+                {
+                    { "CPU", new List<string> { "CPU.Load", "CPU.Power", "CPU.Load", "  ", "" } },
+                    { "GPU", new List<string>() },
+                    { "", new List<string> { "X" } },
+                }
+            };
+            Check("曲线表清洗成功", c3.Normalize(out _));
+            Check("CPU 曲线去重并去掉空白", c3.ChartMetrics.TryGetValue("CPU", out var cpu) && cpu.Count == 2, cpu == null ? "null" : cpu.Count.ToString());
+            Check("CPU 保留顺序", cpu != null && cpu[0] == "CPU.Load" && cpu[1] == "CPU.Power");
+            Check("空列表保留（表示不画曲线）", c3.ChartMetrics.TryGetValue("GPU", out var gpu) && gpu.Count == 0);
+            Check("空 key 被丢弃", !c3.ChartMetrics.ContainsKey(""));
+
+            // 每卡曲线数量上限
+            var many = new List<string>();
+            for (int i = 0; i < 20; i++) many.Add("M" + i);
+            var c4 = new WebUiConfig { ChartMetrics = new Dictionary<string, List<string>> { { "CPU", many } } };
+            Check("超量曲线清洗成功", c4.Normalize(out _));
+            Check("每卡曲线截断到 6 条", c4.ChartMetrics["CPU"].Count == 6, c4.ChartMetrics["CPU"].Count.ToString());
         }
     }
 }

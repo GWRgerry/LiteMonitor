@@ -1,0 +1,143 @@
+using System;
+using System.Drawing;
+using LiteMonitor;
+using LiteMonitor.src.Core;
+
+// 任务栏自定义色「浅色 / 深色两套」的纯函数回归。
+// 只编译 src/Core/TaskbarCustomColors.cs，不依赖 WinForms 绘制，也不读真实注册表（系统深浅由桩 Settings 决定）。
+internal static class Program
+{
+    private static int _pass;
+    private static int _fail;
+
+    private static void Check(string name, bool ok, string detail = "")
+    {
+        if (ok) { _pass++; }
+        else { _fail++; Console.WriteLine("FAIL: " + name + (detail.Length > 0 ? " -> " + detail : "")); }
+    }
+
+    private static void CheckStr(string name, string expected, string actual)
+        => Check(name, string.Equals(expected, actual, StringComparison.Ordinal), "expected=" + expected + " actual=" + actual);
+
+    [STAThread]
+    private static int Main()
+    {
+        TestDefaults();
+        TestResolveUsesSettingsValues();
+        TestInvalidFallsBackToSetDefault();
+        TestParseColor();
+        TestIsValidHex();
+        TestPreviewToggle();
+        TestSetDefaultsMatchSettings();
+
+        Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail + (_fail == 0 ? " / ALL-OK" : " / HAS-FAILURE"));
+        return _fail == 0 ? 0 : 1;
+    }
+
+    private static Settings MakeSettings() => new Settings();
+
+    private static void TestDefaults()
+    {
+        var s = MakeSettings();
+        var set = TaskbarCustomColors.Resolve(s);
+        // 任一合法色都不应是空串
+        Check("default label 非空", !string.IsNullOrEmpty(set.Label));
+        Check("default bg 是 #RRGGBB", set.Bg.Length == 7 && set.Bg[0] == '#', set.Bg);
+        // 系统深浅色决定取哪一套：两套默认值互不相同，因此结果必等于其中一套之一
+        var light = new TaskbarColorSet { Label = TaskbarCustomColors.LIGHT_LABEL, Safe = TaskbarCustomColors.LIGHT_SAFE, Warn = TaskbarCustomColors.LIGHT_WARN, Crit = TaskbarCustomColors.LIGHT_CRIT, Bg = TaskbarCustomColors.LIGHT_BG };
+        var dark = new TaskbarColorSet { Label = TaskbarCustomColors.DARK_LABEL, Safe = TaskbarCustomColors.DARK_SAFE, Warn = TaskbarCustomColors.DARK_WARN, Crit = TaskbarCustomColors.DARK_CRIT, Bg = TaskbarCustomColors.DARK_BG };
+        bool isLightSet = set.Label == light.Label && set.Bg == light.Bg;
+        bool isDarkSet = set.Label == dark.Label && set.Bg == dark.Bg;
+        Check("默认取值属于两套之一", isLightSet || isDarkSet, set.Label + "/" + set.Bg);
+    }
+
+    private static void TestResolveUsesSettingsValues()
+    {
+        var s = MakeSettings();
+        // 把两套都改成可分辨的值，无论系统深浅都能校验「取的是 Settings 而不是硬编码」
+        s.TaskbarColorLabel = "#111111"; s.TaskbarColorSafe = "#112211"; s.TaskbarColorWarn = "#113311"; s.TaskbarColorCrit = "#114411"; s.TaskbarColorBg = "#115511";
+        s.TaskbarColorLabelDark = "#221111"; s.TaskbarColorSafeDark = "#221122"; s.TaskbarColorWarnDark = "#221133"; s.TaskbarColorCritDark = "#221144"; s.TaskbarColorBgDark = "#221155";
+
+        var set = TaskbarCustomColors.Resolve(s);
+        bool light = set.Bg == "#115511";
+        bool dark = set.Bg == "#221155";
+        Check("Resolve 取用 Settings 里的那一套", light || dark, set.Bg);
+        if (light)
+        {
+            CheckStr("浅色 label", "#111111", set.Label);
+            CheckStr("浅色 safe", "#112211", set.Safe);
+            CheckStr("浅色 warn", "#113311", set.Warn);
+            CheckStr("浅色 crit", "#114411", set.Crit);
+        }
+        else
+        {
+            CheckStr("深色 label", "#221111", set.Label);
+            CheckStr("深色 safe", "#221122", set.Safe);
+            CheckStr("深色 warn", "#221133", set.Warn);
+            CheckStr("深色 crit", "#221144", set.Crit);
+        }
+    }
+
+    private static void TestInvalidFallsBackToSetDefault()
+    {
+        var s = MakeSettings();
+        s.TaskbarColorLabel = "not-a-color";
+        s.TaskbarColorBg = "12345";
+        s.TaskbarColorLabelDark = "";
+        s.TaskbarColorBgDark = "#GGGGGG";
+        var set = TaskbarCustomColors.Resolve(s);
+        Check("非法颜色回落到本套默认", set.Label == TaskbarCustomColors.LIGHT_LABEL || set.Label == TaskbarCustomColors.DARK_LABEL, set.Label);
+        Check("非法背景回落到本套默认", set.Bg == TaskbarCustomColors.LIGHT_BG || set.Bg == TaskbarCustomColors.DARK_BG, set.Bg);
+        // 显式传 null 用于验证「cfg 为空也不抛异常」
+#pragma warning disable CS8625
+        var empty = TaskbarCustomColors.Resolve(null);
+#pragma warning restore CS8625
+        Check("cfg 为空不抛异常且给出合法色", TaskbarCustomColors.IsValidHex(empty.Label) && TaskbarCustomColors.IsValidHex(empty.Bg), empty.Label + "/" + empty.Bg);
+    }
+
+    private static void TestParseColor()
+    {
+        Check("ParseColor 正常", TaskbarCustomColors.ParseColor("#1188FF", Color.Black) == Color.FromArgb(0x11, 0x88, 0xFF));
+        Check("ParseColor 小写", TaskbarCustomColors.ParseColor("#1188ff", Color.Black) == Color.FromArgb(0x11, 0x88, 0xFF));
+        Check("ParseColor 省略井号", TaskbarCustomColors.ParseColor("1188FF", Color.Black) == Color.FromArgb(0x11, 0x88, 0xFF));
+        Check("ParseColor 非法用 fallback", TaskbarCustomColors.ParseColor("zzz", Color.Red) == Color.Red);
+        Check("ParseColor null 用 fallback", TaskbarCustomColors.ParseColor(null, Color.Red) == Color.Red);
+    }
+
+    private static void TestIsValidHex()
+    {
+        Check("IsValidHex #RRGGBB", TaskbarCustomColors.IsValidHex("#00FF00"));
+        Check("IsValidHex 6 位无井号", TaskbarCustomColors.IsValidHex("00FF00"));
+        Check("IsValidHex 拒绝 3 位", !TaskbarCustomColors.IsValidHex("#FFF"));
+        Check("IsValidHex 拒绝 8 位", !TaskbarCustomColors.IsValidHex("#00FF00FF"));
+        Check("IsValidHex 拒绝非十六进制", !TaskbarCustomColors.IsValidHex("#00FF0G"));
+        Check("IsValidHex 拒绝空", !TaskbarCustomColors.IsValidHex(""));
+        Check("IsValidHex 拒绝 null", !TaskbarCustomColors.IsValidHex(null));
+    }
+
+    private static void TestPreviewToggle()
+    {
+        var s = MakeSettings();
+        s.TaskbarColorBg = "#010203";
+        s.TaskbarColorBgDark = "#040506";
+
+        var normal = TaskbarCustomColors.Resolve(s);
+        s.TaskbarPreviewOtherScheme = true;
+        var preview = TaskbarCustomColors.Resolve(s);
+
+        Check("预览另一套与正常相反", normal.Bg != preview.Bg, normal.Bg + " vs " + preview.Bg);
+        Check("预览后仍属于两套之一", preview.Bg == "#010203" || preview.Bg == "#040506", preview.Bg);
+        s.TaskbarPreviewOtherScheme = false;
+        Check("关掉预览后恢复原套", TaskbarCustomColors.Resolve(s).Bg == normal.Bg);
+    }
+
+    private static void TestSetDefaultsMatchSettings()
+    {
+        // 常量必须与 Settings 的默认值一致，否则提示/重置会对不上
+        var s = MakeSettings();
+        CheckStr("Settings 的浅色 label 默认值", TaskbarCustomColors.LIGHT_LABEL, s.TaskbarColorLabel);
+        CheckStr("Settings 的浅色 bg 默认值", TaskbarCustomColors.LIGHT_BG, s.TaskbarColorBg);
+        CheckStr("Settings 的深色 label 默认值", TaskbarCustomColors.DARK_LABEL, s.TaskbarColorLabelDark);
+        CheckStr("Settings 的深色 bg 默认值", TaskbarCustomColors.DARK_BG, s.TaskbarColorBgDark);
+    }
+}
