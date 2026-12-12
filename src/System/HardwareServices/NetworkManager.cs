@@ -78,18 +78,28 @@ namespace LiteMonitor.src.SystemServices
             {
                 hw.Update();
                 AccumulateTraffic(hw, cfg, timeDelta);
+                // [多网卡] 首选网卡刚采样过，这里只做序号登记，绝不能再 hw.Update() 一次：
+                // LHM 的 Throughput 按「距上次采样的字节差 / 时间差」算速率，二次采样间隔接近 0，
+                // 会把刚读到的速率打成 0。
+                ProcessExtraNetwork(hw, cfg, false);
+                return;
             }
-            else if (isStartupPhase || IsVirtualNetwork(hw.Name))
+
+            if (isStartupPhase || IsVirtualNetwork(hw.Name))
             {
                 return;
             }
-            else if (isSlowScanTick)
+
+            // [多网卡] 额外网卡（NET2/NET3…）由额外逻辑负责刷新并直接接管，
+            // 必须放在下面的 isSlowScanTick 分支之前：否则同一 tick 会先后 hw.Update() 两次，
+            // 第二次采样间隔接近 0，NET2.Up / NET2.Down 会一直显示 0。
+            // 未勾选任何额外网卡时返回 false，下面的原有慢速扫描逻辑完全不变。
+            if (ProcessExtraNetwork(hw, cfg, true)) return;
+
+            if (isSlowScanTick)
             {
                 hw.Update();
             }
-
-            // [多网卡] 额外网卡只做「读速率」，不参与流量累积（不污染 DATA.* 与流量统计）
-            ProcessExtraNetwork(hw, cfg, isSlowScanTick);
         }
 
         /// <summary>
@@ -97,14 +107,18 @@ namespace LiteMonitor.src.SystemServices
         ///
         /// 只在用户勾选了对应设备序号的项时才更新，未勾选的网卡一律不碰；
         /// 不调用 AccumulateTraffic，因此不会影响 DATA.* 的累计流量。
+        ///
+        /// allowUpdate：调用方是否已经把这块网卡刷新过了。首选网卡分支传 false，
+        /// 只做序号登记，绝不能再 Update 一次（二次采样会把速率打成 0）。
+        /// 返回 true 表示这块网卡已归额外网卡逻辑接管，调用方不要再走自己的刷新逻辑。
         /// </summary>
-        private void ProcessExtraNetwork(IHardware hw, Settings cfg, bool isSlowScanTick)
+        private bool ProcessExtraNetwork(IHardware hw, Settings cfg, bool allowUpdate)
         {
             try
             {
                 var enabled = MultiDeviceKeys.GetEnabledDeviceIndexes(cfg, "NET");
-                if (enabled.Count == 0) return;
-                if (IsVirtualNetwork(hw.Name)) return;
+                if (enabled.Count == 0) return false;
+                if (IsVirtualNetwork(hw.Name)) return false;
 
                 lock (_allNets)
                 {
@@ -112,7 +126,7 @@ namespace LiteMonitor.src.SystemServices
                     // 设备序号由 ResolveNetIndex 按「去掉首选后的第 N 个」推导。
                     if (_allNets.IndexOf(hw) < 0)
                     {
-                        if (_allNets.Count >= MultiDeviceKeys.MaxExtraHardLimit + 1) return;
+                        if (_allNets.Count >= MultiDeviceKeys.MaxExtraHardLimit + 1) return false;
                         _allNets.Add(hw);
                     }
                 }
@@ -122,15 +136,19 @@ namespace LiteMonitor.src.SystemServices
                     : (cfg.LastAutoNetwork ?? "");
 
                 int index = ResolveNetIndex(hw);
-                if (index <= 0) return;
-                if (!enabled.Contains(index)) return;
+                if (index <= 0) return false;
+                // 用户没勾这一台：不在这里刷新它，并交回调用方的原有逻辑（返回 false）。
+                // 不能返回 true —— 会让它既不走额外采集、也不走原有慢速扫描，读数永久停更。
+                if (!enabled.Contains(index)) return false;
 
-                // 额外网卡只在慢速扫描时刷新一次，避免和首选网卡抢 I/O
-                if (isSlowScanTick) hw.Update();
+                // 勾选了就与首选网卡同频刷新，保证 NET2.Up / NET2.Down 的读数实时
+                if (allowUpdate) hw.Update();
+                return true;
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[MultiNet] Process {hw.Name} failed: {ex.Message}");
+                return false;
             }
         }
 
@@ -675,6 +693,13 @@ namespace LiteMonitor.src.SystemServices
 
         private static readonly string[] _upKW = { "upload", "up", "sent", "send", "tx", "transmit" };
         private static readonly string[] _downKW = { "download", "down", "received", "receive", "rx" };
-        private static readonly string[] _virtualNicKW = { "virtual", "vmware", "hyper-v", "hyper v", "vbox", "loopback", "tunnel", "tap", "tun", "bluetooth", "zerotier", "tailscale", "wan miniport" };
+        // [多网卡] 末尾四条专治 Windows 的 Wi-Fi Direct 虚拟适配器：连接名形如「本地连接* 1」
+        // （"Local Area Connection* 1"），描述里带 "Wi-Fi Direct" 或 "Microsoft Wi-Fi Direct
+        // Virtual Adapter"。它们早先没被过滤掉，会白占一个额外网卡序号，让真正的第二张网卡
+        // 落到 NET3/NET4，与用户预期不符（真机实测：5 张网卡里 2 个是这种适配器，
+        // 以太网因此落到了 NET5）。
+        // 带星号的名字只可能出现在这类适配器上，不会误伤物理网卡；
+        // 真实无线网卡的描述是 "Intel(R) Wi-Fi 6 AX201" 这类，不含 "wi-fi direct"。
+        private static readonly string[] _virtualNicKW = { "virtual", "vmware", "hyper-v", "hyper v", "vbox", "loopback", "tunnel", "tap", "tun", "bluetooth", "zerotier", "tailscale", "wan miniport", "本地连接*", "local area connection*", "wi-fi direct", "wifi direct" };
     }
 }

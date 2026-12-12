@@ -160,6 +160,11 @@ namespace LiteMonitor.src.UI.SettingsPage
                 var type = MetricUtils.GetType(key);
                 if (type == MetricType.Text || type == MetricType.Unknown) continue;
 
+                // [多设备] 额外设备的项默认全部隐藏，列出来只会让列表长一倍；只有用户真的
+                // 勾选了这台设备（任意一项可见）才把它放进列表。
+                if (LiteMonitor.src.Core.MultiDeviceKeys.IsMultiDeviceKey(key) &&
+                    !LiteMonitor.src.Core.MultiDeviceKeys.IsDeviceItemEnabled(Config, key)) continue;
+
                 Config.StatusColorOverrides.TryGetValue(key, out var initial);
 
                 // 显示名与监控项列表同源：Items.<key>，缺失时 LanguageManager 会退回 key 尾部

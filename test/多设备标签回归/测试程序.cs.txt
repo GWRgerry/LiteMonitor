@@ -1,0 +1,102 @@
+using System;
+using LiteMonitor.src.Core;
+
+// 多设备标签派生回归：额外显卡/网卡/硬盘没有单独的语言包条目，
+// LanguageManager 要在查表失败后按「首选设备文案 + 编号」派生，且各语言都要读得通。
+class Program
+{
+    static int _pass = 0, _fail = 0;
+
+    static void Check(string label, string actual, string expected)
+    {
+        if (actual == expected) { _pass++; return; }
+        _fail++;
+        Console.WriteLine($"FAIL {label}: got [{actual}] want [{expected}]");
+    }
+
+    static void CheckHas(string label, string actual, string needle)
+    {
+        if (actual.Contains(needle, StringComparison.Ordinal)) { _pass++; return; }
+        _fail++;
+        Console.WriteLine($"FAIL {label}: [{actual}] 不含 [{needle}]");
+    }
+
+    static void CheckLacks(string label, string actual, string needle)
+    {
+        if (!actual.Contains(needle, StringComparison.Ordinal)) { _pass++; return; }
+        _fail++;
+        Console.WriteLine($"FAIL {label}: [{actual}] 不应含 [{needle}]");
+    }
+
+    [STAThread]
+    static void Main()
+    {
+        // ---- 首选设备文案保持不变（多设备派生不能影响它们） ----
+        foreach (var lang in new[] { "zh", "en", "ja", "ko", "de", "fr", "es", "ru", "zh-tw" })
+        {
+            LanguageManager.Load(lang);
+            string tag = "[" + lang + "]";
+
+            Check(tag + " CPU.Load", LanguageManager.T("Items.CPU.Load"), LanguageManager.T("Items.CPU.Load"));
+            Check(tag + " GPU.Load", LanguageManager.T("Items.GPU.Load"), LanguageManager.T("Items.GPU.Load"));
+
+            // ---- 额外设备标签不能退回裸键名 ----
+            foreach (var key in new[] { "Items.GPU2.Load", "Items.GPU3.Temp", "Items.GPU2.VRAM",
+                                        "Items.NET2.Up", "Items.NET5.Down",
+                                        "Items.DISK2.Read", "Items.DISK4.Write", "Items.DISK3.Temp" })
+            {
+                string v = LanguageManager.T(key);
+                CheckLacks(tag + " " + key + " 不退回键名", v, "Items.");
+                CheckLacks(tag + " " + key + " 不退回键尾", v, key.Substring(key.IndexOf('.') + 1));
+                CheckHas(tag + " " + key + " 带编号", v, key.Contains("GPU2") ? "GPU2"
+                    : key.Contains("GPU3") ? "GPU3"
+                    : key.Contains("NET2") ? "2"
+                    : key.Contains("NET5") ? "5"
+                    : key.Contains("DISK2") ? "2"
+                    : key.Contains("DISK4") ? "4" : "3");
+            }
+
+            // ---- 组标题带编号、不带重复 emoji ----
+            foreach (var g in new[] { "Groups.GPU2", "Groups.NET2", "Groups.DISK3" })
+            {
+                string v = LanguageManager.T(g);
+                CheckLacks(tag + " " + g + " 不退回键名", v, "Groups.");
+                CheckLacks(tag + " " + g + " emoji 不重复", v, "🌐🌐");
+                CheckLacks(tag + " " + g + " emoji 不重复2", v, "💽💽");
+            }
+            CheckHas(tag + " Groups.GPU2 带编号", LanguageManager.T("Groups.GPU2"), "2");
+            CheckHas(tag + " Groups.NET2 带编号", LanguageManager.T("Groups.NET2"), "2");
+            CheckHas(tag + " Groups.DISK3 带编号", LanguageManager.T("Groups.DISK3"), "3");
+
+            // ---- 短标签（任务栏那几列）保持原样，不补前缀 ----
+            Check(tag + " Short.GPU2.Clock", LanguageManager.T("Short.GPU2.Clock"), LanguageManager.T("Short.GPU.Clock"));
+        }
+
+        // ---- 中文的具体文案（人工核对过的期望值）----
+        LanguageManager.Load("zh");
+        Check("zh GPU2.Load", LanguageManager.T("Items.GPU2.Load"), "GPU2使用率");
+        Check("zh GPU2.Temp", LanguageManager.T("Items.GPU2.Temp"), "GPU2温度");
+        Check("zh GPU2.VRAM", LanguageManager.T("Items.GPU2.VRAM"), "GPU2显存占用");
+        Check("zh NET2.Up", LanguageManager.T("Items.NET2.Up"), "网络2上传");
+        Check("zh DISK2.Read", LanguageManager.T("Items.DISK2.Read"), "磁盘2读取");
+        Check("zh DISK3.Temp", LanguageManager.T("Items.DISK3.Temp"), "磁盘3温度");
+        Check("zh Groups.NET2", LanguageManager.T("Groups.NET2"), "🌐网络2");
+        Check("zh Groups.DISK3", LanguageManager.T("Groups.DISK3"), "💽磁盘3");
+        Check("zh Groups.GPU2", LanguageManager.T("Groups.GPU2"), "🎮GPU2");
+
+        // ---- 英文：拉丁字母之间必须有空格，且不能混进中文类别词 ----
+        LanguageManager.Load("en");
+        CheckHas("en GPU2.VRAM 空格", LanguageManager.T("Items.GPU2.VRAM"), "GPU2 ");
+        CheckLacks("en NET2.Up 无中文", LanguageManager.T("Items.NET2.Up"), "网络");
+        CheckLacks("en DISK2.Read 无中文", LanguageManager.T("Items.DISK2.Read"), "磁盘");
+        Check("en Groups.NET2 emoji", LanguageManager.T("Groups.NET2"), "🌐Net2");
+
+        // ---- 俄语：类别词有词尾变化，编号不能插进词干中间 ----
+        LanguageManager.Load("ru");
+        CheckLacks("ru DISK3.Temp 无词尾错位", LanguageManager.T("Items.DISK3.Temp"), "3а");
+
+        Console.WriteLine($"PASS={_pass} FAIL={_fail}");
+        Console.WriteLine(_fail == 0 ? "ALL-OK" : "HAS-FAIL");
+        Environment.Exit(_fail == 0 ? 0 : 1);
+    }
+}

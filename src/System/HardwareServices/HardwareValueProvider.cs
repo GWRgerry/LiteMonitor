@@ -477,6 +477,21 @@ namespace LiteMonitor.src.SystemServices
 
                     // 默认分支：处理模糊匹配 (StartsWith/Contains)
                     default:
+                        // [多设备] 没被勾选的额外设备项（GPU2.* / NET2.* / DISK2.*）直接返回 null。
+                        // 网页端按「有没有值」决定是否显示，只要采集层还返回残留读数，
+                        // 用户勾了 DISK2 之后未勾选的 DISK3 也会跟着冒出来。
+                        // 非多设备键在这里恒为 true，首选设备的取值路径完全不受影响。
+                        if (!MultiDeviceKeys.IsDeviceItemEnabled(_cfg, key))
+                        {
+                            // 顺手清掉该键的旧读数：GetValue 在拿不到锁时会回退 _lastValidMap，
+                            // 不清的话取消勾选后仍可能闪一帧旧值。
+                            // 这里在 GetValue 内、持锁、由 UI 线程执行，符合 _lastValidMap
+                            // 「只在 UI 线程写」的既有约定（不能在 PreCacheAllSensors 那种后台路径里写）。
+                            _lastValidMap.Remove(key);
+                            skipGenericFallback = true;
+                            break;
+                        }
+
                         // [多显卡] GPU2.VRAM 等额外显卡的显存占用：首选显卡仍走上面的精确 case
                         if (MultiDeviceKeys.CategoryOfKey(key) == "GPU" &&
                             string.Equals(MultiDeviceKeys.LeafOfKey(key), "VRAM", StringComparison.OrdinalIgnoreCase))

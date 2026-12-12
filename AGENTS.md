@@ -32,7 +32,7 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 18 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`多设备键回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`。
+- `test/` 下 19 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`多设备键回归`、`多设备标签回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
   `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限；
   `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`），
@@ -46,6 +46,9 @@ dotnet build LiteMonitor.sln -c Release
   该工程因要读注册表，目标框架是 `net8.0-windows`（`net8.0` 会报 CA1416）；
   `任务栏双套色回归` 覆盖 `TaskbarCustomColors` 的浅/深两套默认值、按系统深浅取色、「预览另一套」取反、
   非法十六进制回落与 `ParseColor`/`IsValidHex` 边界；
+  `多设备标签回归` 覆盖 `LanguageManager` 的多设备文案派生（9 种语言：首选文案不变、额外设备不退回裸键名、
+  组标题带编号且 emoji 不重复、`Short.` 保持原样、西文拼词补空格、俄语词尾不被编号插断），
+  需要把 `resources/lang/*.json` 复制到输出目录；
   `多设备键回归` 覆盖 `MultiDeviceKeys` 的设备前缀/解析/换基/排序、额外设备数量夹取、
   「只有真正被勾选的额外项才采集」的开销门控，以及总开关关闭时签名必须回到全 0；
   `主题跟随回归` 覆盖 `ThemeManager.ResolveActiveSkin`/`IsFollowSystem`/`IsThemeAvailable` 与
@@ -68,6 +71,7 @@ dotnet run --project test/任务栏留空列回归/任务栏留空列回归.cspr
 dotnet run --project test/任务栏策略回归/任务栏策略回归.csproj -c Release      # 44 项断言
 dotnet run --project test/任务栏双套色回归/任务栏双套色回归.csproj -c Release  # 30 项断言
 dotnet run --project test/多设备键回归/多设备键回归.csproj -c Release          # 80 项断言
+dotnet run --project test/多设备标签回归/多设备标签回归.csproj -c Release      # 365 项断言
 dotnet run --project test/主题跟随回归/主题跟随回归.csproj -c Release          # 28 项断言
 dotnet run --project test/着色规则回归/着色规则回归.csproj -c Release          # 203 项断言
 dotnet run --project test/网页主题回归/网页主题回归.csproj -c Release          # 98 项断言
@@ -179,6 +183,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 主题只有两处「当前生效哪套」的判定：固定模式用 `Settings.Skin`，跟随系统用 `ThemeManager.ResolveActiveSkin(cfg)`（内部按 `SystemThemeProbe.IsLightTheme()` 选 `SkinDark`/`SkinLight`，目标不可用时按 `cfg.Skin` → `DefaultDarkSkin` 逐级回落）。所有「应用主题」的入口都必须走它，**不要直接读 `cfg.Skin` 再 ApplyTheme**——跟随时那会用到用户根本不看的固定主题；唯一例外是主题编辑器的「应用」，它就是要立刻看到被编辑的那套主题。系统深浅变化由 `UIController.Tick` 每 ≥2000ms 采样一次（`SystemThemeChanged()` 首次只建基线），检测到变化用 `ApplyTheme(..., retainData: true)` 只换配色、不重建列数据。
 - 设置页与右键菜单的配色只有一个来源：`src/UI/Controls/LiteUI.cs` 的 `UIColors`。`ApplyLight()` 是旧浅色原值（必须逐字段保持不变），`ApplyDark(ColorConfig?)` 由 `WebThemePalette` 的背景派生，`ApplyForSettings(cfg)` 在 `UiFollowTheme` 为真时跟随 `ThemeManager.Current`、为假时完全回旧浅色。控件里**不要直接写 `Color.White`/`Color.Gray`/`Color.FromArgb(2xx,…)`**，一律写成 `UIColors.IsLight ? 旧值 : UIColors.X`；子窗口在建窗时调 `UIColors.ApplyForSettings`（设置页在 `SettingsForm` 构造函数里 `InitPages()` 之前），右键菜单调 `LiteMenuRenderer.Apply(menu)`。图表里的数据线/状态色不要跟着改。
 - 多硬件同时显示（上游 #667 第 4 条）的键规则只有一处：`src/Core/MultiDeviceKeys.cs`。首选设备沿用旧键（`GPU.Load`/`NET.Up`/`DISK.Read`），第 2 台起是 `GPU2.*`/`NET2.*`/`DISK2.*`（编号从 2 开始）。**额外设备默认必须隐藏**：`SettingsHelper.InitDefaultItems` 预登记 `GPU2..GPU5/NET2..NET5/DISK2..DISK5` 共 44 项且 `VisibleInPanel=VisibleInTaskbar=false`，采集侧一律先过 `MultiDeviceKeys.HasEnabledExtraItems(cfg, category)` 门控——只看 `MultiDeviceEnabled` 会让默认配置去轮询所有额外硬盘、白白唤醒休眠盘。额外设备取不到值时必须返回 `null`，**绝不能回落到首选设备的值**（否则 `NET2.Up` 会显示首选网卡的速率）；上限学习用 `NormalizeMaxKey` 归一到首选设备的 `RecordedMax*`。任务栏不显示额外设备项。**排查提示**：真机 `settings.json` 里看不到 `GPU2.*` 不等于补登记失效——`SettingsHelper.Load()` 只在内存里补，没有触发保存（改设置/退出）就不会写回磁盘；实测真机配置副本调 `Load()` 得 80 项、44 个多设备键全在白名单且全隐藏，磁盘文件仍是 36 项。核对补登记要调 `Load()` 看内存结果，别直接数 JSON 文件。
+  **额外设备不要加「空闲 N 分钟就停更」的退避**（2026-12-12 实测）：一块盘/一张网卡一旦停更，之后重新有流量也永远不会再被采样，`DISK2.Read`/`NET2.Up` 会永久停在 0，功能等于失效。不唤醒休眠设备的诉求由 `enabled.Contains(index)` 承担——**没勾选的设备一个都不碰，并且必须 `return false` 交回调用方的原有退避逻辑**，返回 `true` 会让它既不走额外采集也不走慢速扫描、读数永久停更。首选网卡分支调 `ProcessExtraNetwork(hw, cfg, allowUpdate: false)` 只登记序号，**绝不能再 `hw.Update()` 一次**——LHM 的 Throughput 是「字节差/时间差」，二次采样间隔≈0 会把刚读到的速率打成 0。
+  **序号是「去掉首选后的枚举第 N 个」**：`ResolveNetIndex`/`ResolveDiskIndex` 按物理枚举顺序跳过首选设备编号，所以以太网不一定是 NET2。本机实测 5 张网卡里有 2 个「本地连接*」Wi-Fi Direct 虚拟适配器没有被 `_virtualNicKW` 过滤掉，占了序号，导致「以太网」落到 NET5；提权实测 NET5.Up/Down 连续 8 次采样有值（26.6/557KB/s）证明链路正常，只是名字与用户预期不符。要按名字精确指定设备，用 `PreferredNetwork`/`PreferredDisk` 先锁定首选。
+- 多设备标签**不要往 9 份语言包各写 44 个键**：额外显卡/网卡/硬盘的文案由 `src/Core/LanguageManager.cs` 在查表失败后运行时派生（`TryDeriveMultiDeviceText`/`TryParseDeviceToken`/`RenameCategoryWord`）——把编号插在类别词之后（GPU使用率→GPU2使用率），文案本身没有类别词时给 `Items.` 补前缀（显存占用→GPU2显存占用、上传→网络2上传），`Short.` 不补前缀（GCLK 保持原样），编号后紧邻的小写字母要吃掉（俄语 Диска 属格不会变成 Диск3а），西文词拼接要补空格（GPU2 VRAM Use）。`test/多设备标签回归`（365 项）覆盖 9 种语言，改这段逻辑必须跑它。
+- 多设备项在设置页的落点：`MonitorPage` 的任务栏分支直接排除全部多设备键（任务栏设计上不显示它们），`ThresholdPage` 只列出「用户真勾选了这台设备」的项（`MultiDeviceKeys.IsDeviceItemEnabled`）。**取值层**也要拦：`HardwareValueProvider.GetValue` 的 default 分支入口用 `IsDeviceItemEnabled` 返回 null 并清掉 `_lastValidMap`——网页端按「有没有值」判断是否显示，不拦的话勾了 DISK2 之后未勾选的 DISK3 也会冒出来。
 - 网页卡片网格与折线只有一处配置：`WebUiConfig` 的 `AutoFit`/`GridCols`/`GridRows`/`CardSpans`/`ChartMetrics`/`ChartPoints`，清洗在 `Normalize()`（行列 0..8，跨度必须是 `1x1`..`4x4`，非法项直接丢弃；每卡最多 6 条曲线，**空列表要保留**——它表示「这张卡不画曲线」，与「没配置」不同）。网页侧网格由 `applyGrid()` 写 `--grid-cols/--grid-rows/--card-h` 并打 `html[data-grid='fit'|'fit-scroll'|'manual']`，多线由 `buildChartSvgMulti` 每系列**各自归一化**（量纲不同，共用 y 轴会把小量纲压平）。改这两段 CSS/JS 时**不要压掉窄屏的两条 @media 查询**（`max-width:600px` 上下堆叠、`orientation:landscape and max-height:520px` 双列），否则手机端大号数值会被卡片右边缘裁掉。
 - 任务栏自定义颜色现在是浅/深两套：`src/Core/TaskbarCustomColors.cs` 的 `Resolve(cfg)` 按 `UseDarkScheme` 取那套，旧的 `TaskbarColorLabel/Safe/Warn/Crit/Bg` 就是浅色那套（保证老配置不变），深色那套是 `...Dark` 后缀字段。设置页的「预览另一套」只写 `[JsonIgnore] TaskbarPreviewOtherScheme` 并即时刷新任务栏（`TaskbarForm.RefreshThemeNow()`），**保存或关闭设置页时必须复位**，不要把它落库。
 

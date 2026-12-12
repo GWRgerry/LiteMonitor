@@ -246,6 +246,34 @@ namespace LiteMonitor.src.Core
         }
 
         /// <summary>
+        /// 某个具体的多设备键当前是否被用户勾选（面板或任务栏可见）。
+        ///
+        /// 非多设备键一律返回 true —— 它们不受多设备开关约束，调用方可以直接取值。
+        /// 取值层用它在入口处拦住「没勾选的额外设备」：网页端是按「有没有值」决定
+        /// 是否显示的，只要采集层还返回残留读数，用户勾了 DISK2 之后未勾选的 DISK3
+        /// 也会跟着冒出来。
+        /// </summary>
+        public static bool IsDeviceItemEnabled(Settings? cfg, string? key)
+        {
+            // 非多设备键：不受任何约束（TryParse 的常见拒绝路径零分配）
+            if (!TryParseMultiDeviceKey(key, out string category, out int deviceIndex)) return true;
+
+            if (cfg?.MonitorItems == null) return false;
+            if (!cfg.MultiDeviceEnabled) return false;
+
+            // 同一台设备的任意一项被勾选，就算这台设备启用了（GPU2.Load 与 GPU2.Temp 共用一个序号）。
+            foreach (var item in cfg.MonitorItems)
+            {
+                if (item == null || string.IsNullOrEmpty(item.Key)) continue;
+                if (!item.VisibleInPanel && !item.VisibleInTaskbar) continue;
+                if (!TryParseMultiDeviceKey(item.Key, out string cat, out int index)) continue;
+                if (index == deviceIndex && string.Equals(cat, category, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// 取某一类设备中用户实际勾选（面板或任务栏可见）的设备序号集合。
         ///
         /// 采集层用它来只更新被监控的那几台设备：用户勾了 DISK2 就刷新第 2 块盘，

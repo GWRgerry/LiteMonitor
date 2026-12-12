@@ -48,7 +48,7 @@ namespace LiteMonitor.src.SystemServices
             {
                 // [多硬盘] 不是首选盘：仅当用户勾选了额外盘时才参与采集，
                 // 且完全不触碰上面的首选盘逻辑，首选盘的取值路径保持原样。
-                ProcessExtraDisk(hw, cfg, isSlowScanTick, needDiskBgScan);
+                ProcessExtraDisk(hw, cfg);
                 return;
             }
 
@@ -73,7 +73,7 @@ namespace LiteMonitor.src.SystemServices
                 // [多硬盘] 这块盘若归「额外盘」逻辑管（用户勾选了 DISK2.* 之类），
                 // 就交给它按设备序号处理，避免同一块盘被两条路径各更新一次。
                 // 未勾选任何额外盘时它返回 false，下面的原有退避逻辑完全不变。
-                if (ProcessExtraDisk(hw, cfg, isSlowScanTick, needDiskBgScan)) return;
+                if (ProcessExtraDisk(hw, cfg)) return;
 
                 // B. 如果是后台盘（比如你的 E 盘）：
                 if (idleMinutes > 5) shouldUpdate = false; // [💤 深睡模式]
@@ -118,10 +118,23 @@ namespace LiteMonitor.src.SystemServices
                 }
                 // 首选盘名称：用户指定的优先；自动模式下用持久化的 LastAutoDisk
                 // （它就是 GetBestValue 选中的那块盘的记忆，比 _cachedDiskHw 更早可用）。
-                // 两者都没有时才退回枚举顺序第一块，避免 DISK2 短暂指到首选盘自己。
-                _preferredDiskName = !string.IsNullOrEmpty(cfg.PreferredDisk)
+                string preferred = !string.IsNullOrEmpty(cfg.PreferredDisk)
                     ? cfg.PreferredDisk
                     : (cfg.LastAutoDisk ?? "");
+
+                if (!string.IsNullOrEmpty(preferred))
+                {
+                    // 配置里有明确的首选盘：每个 tick 无条件跟随，用户改设置后立刻生效。
+                    _preferredDiskName = preferred;
+                }
+                else if (string.IsNullOrEmpty(_preferredDiskName) && IsSystemDisk(hw))
+                {
+                    // 首次启动时 LastAutoDisk 还没被 GetBestValue 写回（它由 UI 线程取值时才填），
+                    // 此时若直接退回枚举顺序第一块，会和 GetBestValue 的「系统盘优先」选择不一致，
+                    // 导致 DISK2 短暂指到首选盘自己。这里用同一套系统盘规则兜底。
+                    // 只在尚未确定时填一次：否则后面遍历到的非系统盘会把这里填好的名字覆盖成空串。
+                    _preferredDiskName = hw.Name;
+                }
             }
             catch (Exception ex)
             {
@@ -136,7 +149,7 @@ namespace LiteMonitor.src.SystemServices
         /// 避免把休眠中的机械盘反复唤醒。任何异常都只跳过该盘，不影响首选盘。
         /// 返回 true 表示这块盘由额外盘逻辑接管（调用方不要再走自己的退避更新）。
         /// </summary>
-        private bool ProcessExtraDisk(IHardware hw, Settings cfg, bool isSlowScanTick, bool needDiskBgScan)
+        private bool ProcessExtraDisk(IHardware hw, Settings cfg)
         {
             try
             {
@@ -147,20 +160,17 @@ namespace LiteMonitor.src.SystemServices
                 int index = ResolveDiskIndex(hw);
                 if (index <= 0) return false; // 首选盘或不在序列里：交给原有逻辑
 
-                // 用户没勾这一台设备就不更新它（但该盘已归额外盘逻辑，不再走原有退避）
-                if (!enabled.Contains(index)) return true;
+                // 用户没勾这一台：不在这里更新它，并交回调用方的原有退避逻辑（返回 false），
+                // 绝不能返回 true —— 那样这块盘既不走额外采集、也不走原有慢速扫描，
+                // 自动选盘模式下后台盘的读数会彻底停止刷新。
+                if (!enabled.Contains(index)) return false;
 
                 if (!_diskLastActiveTime.ContainsKey(hw)) _diskLastActiveTime[hw] = DateTime.Now;
 
-                // 与首选盘一致的分级退避，只是把「当前显示盘」判定换成 isSlowScanTick
-                double idleMinutes = (DateTime.Now - _diskLastActiveTime[hw]).TotalMinutes;
-                bool shouldUpdate;
-                if (idleMinutes > 5) shouldUpdate = false;
-                else if (idleMinutes > 1) shouldUpdate = needDiskBgScan;
-                else shouldUpdate = isSlowScanTick;
-
-                if (!shouldUpdate) return true;
-
+                // [多硬盘] 用户既然勾选了这一台，就与首选盘（isTarget）保持一致：每 tick 更新。
+                // 这里不能沿用「空闲 N 分钟就停更」的退避——一块盘一旦停更，之后重新有读写
+                // 也永远不会再被采样，DISK2.Read / DISK2.Write 会永久停在 0，功能等于失效。
+                // 「不唤醒休眠盘」的诉求由上面的 enabled 判断承担：没勾选的盘一块都不碰。
                 hw.Update();
 
                 bool hasTraffic = false;
@@ -214,6 +224,29 @@ namespace LiteMonitor.src.SystemServices
                 }
                 return 0;
             }
+        }
+
+        /// <summary>
+        /// [多硬盘] 这块盘是否系统盘（与 GetBestValue 里的 isSystem 判定同源）：
+        /// 盘名或它的传感器名里带系统盘符（如 "C:"）。
+        /// </summary>
+        private static bool IsSystemDisk(IHardware hw)
+        {
+            try
+            {
+                string sysPrefix = Path.GetPathRoot(Environment.SystemDirectory)?.Substring(0, 2) ?? "";
+                if (string.IsNullOrEmpty(sysPrefix)) return false;
+                if (SensorMap.Has(hw.Name, sysPrefix)) return true;
+                foreach (var s in hw.Sensors)
+                {
+                    if (SensorMap.Has(s.Name, sysPrefix)) return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MultiDisk] IsSystemDisk {hw.Name} failed: {ex.Message}");
+            }
+            return false;
         }
 
         /// <summary>额外硬盘里要排除的虚拟/逻辑设备（与网卡的虚拟网卡判定思路一致）。</summary>

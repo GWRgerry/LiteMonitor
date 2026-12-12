@@ -286,7 +286,10 @@ namespace LiteMonitor.src.UI.SettingsPage
                 if (_isTaskbarTab)
                 {
                     // [Fix] Taskbar sort fallback to Global SortIndex if TaskbarSortIndex is 0 (or equal)
+                    // [多设备] 额外显卡/网卡/硬盘（GPU2.* / NET2.* / DISK2.*）按设计不进任务栏，
+                    // 这里直接排除，免得列出一堆勾了也不生效的项。
                     var items = _workingList
+                        .Where(x => !LiteMonitor.src.Core.MultiDeviceKeys.IsMultiDeviceKey(x.Key))
                         .OrderBy(x => x.TaskbarSortIndex)
                         .ThenBy(x => x.SortIndex)
                         .ToList();
