@@ -230,6 +230,11 @@ namespace LiteMonitor.src.Core
         {
             if (cfg?.MonitorItems == null || string.IsNullOrEmpty(category)) return false;
 
+            // 总开关关闭时必须立刻返回 false：用户之前勾选过的额外项仍然留在配置里，
+            // 只看可见性会让「关掉开关」后照样去轮询第二块盘/第二张卡，违背
+            // 「关掉时行为与旧版完全一致」的约定。
+            if (!cfg.MultiDeviceEnabled) return false;
+
             foreach (var item in cfg.MonitorItems)
             {
                 if (item == null || string.IsNullOrEmpty(item.Key)) continue;
@@ -253,6 +258,9 @@ namespace LiteMonitor.src.Core
         {
             var set = new HashSet<int>();
             if (cfg?.MonitorItems == null || string.IsNullOrEmpty(category)) return set;
+
+            // 同上：总开关关闭时不允许任何额外设备被采集
+            if (!cfg.MultiDeviceEnabled) return set;
 
             foreach (var item in cfg.MonitorItems)
             {
