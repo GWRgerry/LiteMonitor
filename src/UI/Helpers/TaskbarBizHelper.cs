@@ -110,6 +110,12 @@ namespace LiteMonitor.src.UI.Helpers
             _winHelper.AttachToTaskbar(_hTaskbar);
         }
 
+        /// <summary>复位挤占状态基准（唤醒恢复流程第 3 步调用，仅 Win10 式布局有实际动作）。</summary>
+        public void ResetSqueezeState()
+        {
+            _winHelper.ResetSqueezeState();
+        }
+
         public void UpdateTaskbarRect()
         {
             _taskbarRect = _winHelper.GetTaskbarRect(_hTaskbar, _cfg.TaskbarMonitorDevice);

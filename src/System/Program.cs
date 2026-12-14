@@ -4,6 +4,7 @@ using System.Threading; // 必须引用：用于 Mutex
 using System.Windows.Forms;
 using LiteMonitor.src.Core;
 using LiteMonitor.src.SystemServices;
+using LiteMonitor.src.UI.Helpers;
 
 namespace LiteMonitor
 {
@@ -143,6 +144,18 @@ namespace LiteMonitor
                                   "==================================================\n\n";
 
                 File.AppendAllText(logPath, errorMsg);
+
+                // [关键] 日志**先落盘**（上面这行），再决定要不要弹窗。
+                // 睡眠唤醒后的冷静期 / UI 线程降级期**一律不弹模态窗**：
+                // 唤醒瞬间 explorer 的 UI 线程很可能正同步等在我们的窗口过程里（AppHangXProcB1），
+                // 这时 MessageBox.Show 会在本进程 UI 线程上开模态循环，等于把 explorer 一起按死；
+                // 而模态期间我们自己的消息泵也进不了 Tick，面板就再也不恢复了。
+                // 异常信息已经写进 LiteMonitor_Error.log，事后仍可查，所以这里直接返回是安全的。
+                if (PowerResumeMonitor.IsInCooldown || UiThreadWatchdog.IsDegraded)
+                {
+                    try { UiWidthLog.Note("[CRASH] 冷静期/降级期，跳过崩溃弹窗 source=" + source); } catch { }
+                    return;
+                }
 
                 // 只有真的崩了才弹窗提示用户
                 MessageBox.Show($"程序遇到致命错误！\n错误日志已保存至：{logPath}\n\n原因：{ex.Message}", 

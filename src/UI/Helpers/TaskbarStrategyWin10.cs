@@ -103,6 +103,25 @@ namespace LiteMonitor.src.UI.Helpers
             }
         }
 
+        /// <summary>
+        /// 复位挤占状态基准（睡眠唤醒 / DPI 变化 / 句柄重建后调用）。
+        ///
+        /// 为什么要复位：_lastSqueezed* 记录的是「上一轮挤占后的任务列表尺寸」。唤醒后 explorer
+        /// 重建了任务列表，它已经是原始尺寸，旧基准却还留着——isSqueezed 判定会把当前尺寸当成
+        /// 「我挤过的结果」，于是再减一次 _lastUsed*，任务列表被二次压缩（甚至压成负数宽度被跳过）。
+        /// 复位后第一次计算走 needAdjust=true 的完整分支，按当前真实尺寸重新挤占。
+        /// 只清基准，不重建窗口、不做任何跨进程调用。
+        /// </summary>
+        public void ResetSqueezeState()
+        {
+            _lastSqueezedWidth = -1;
+            _lastSqueezedHeight = -1;
+            _lastUsedWidth = 0;
+            _lastUsedHeight = 0;
+            _lastAlignLeft = true;
+            _lastVertical = false;
+        }
+
         private void InitializeHandles(IntPtr hTaskbar)
         {
             // Win10 结构：Shell_TrayWnd -> ReBarWindow32 -> MSTaskSwWClass
@@ -200,7 +219,12 @@ namespace LiteMonitor.src.UI.Helpers
             {
                 if (targetHeight > 0)
                 {
-                    MoveWindow(_hMin, 0, targetRelTop, rcMin.Width, targetHeight, true);
+                    // [关键] 最后一参 bRepaint 必须是 false：
+                    // MoveWindow 后跟 WM_PAINT 的话，Windows 会**在我们的调用栈里同步等 explorer 的
+                    // UI 线程重绘整条任务列表**（MSTaskSwWClass 是 explorer 的窗口）。唤醒瞬间 explorer
+                    // 正忙着重建任务栏，这一等就叠成 AppHangXProcB1（explorer 卡在等 LiteMonitor 返回）。
+                    // 传 false 只是移动：explorer 自己下一次 WM_PAINT 会重绘，视觉上察觉不到。
+                    MoveWindow(_hMin, 0, targetRelTop, rcMin.Width, targetHeight, false);
                     _lastSqueezedHeight = targetHeight;
                     _lastUsedHeight = originalHeight - targetHeight; 
                     _lastAlignLeft = alignLeft;
@@ -260,7 +284,9 @@ namespace LiteMonitor.src.UI.Helpers
             {
                 if (targetWidth > 0)
                 {
-                    MoveWindow(_hMin, targetRelLeft, 0, targetWidth, rcMin.Height, true);
+                    // [关键] bRepaint=false，理由同 AdjustVerticalLayout：
+                    // 不要在自己的调用栈里同步等 explorer 重绘任务列表（唤醒期会拖成 explorer 卡死）。
+                    MoveWindow(_hMin, targetRelLeft, 0, targetWidth, rcMin.Height, false);
                     _lastSqueezedWidth = targetWidth;
                     _lastUsedWidth = originalWidth - targetWidth;
                     _lastAlignLeft = alignLeft;
@@ -296,7 +322,10 @@ namespace LiteMonitor.src.UI.Helpers
                          int originalHeight = rcMin.Height + _lastUsedHeight;
 
                          if (originalHeight > 0 && originalRelTop >= 0)
-                            MoveWindow(_hMin, 0, originalRelTop, rcMin.Width, originalHeight, true);
+                            // [关键] bRepaint 同样必须是 false：这里是唤醒/退出时的恢复路径，
+                            // true 会让 Windows 在我们的调用栈里同步等 explorer 重绘整条任务列表，
+                            // 唤醒瞬间正是 explorer 最忙的时候（AppHangXProcB1 的成因之一）。
+                            MoveWindow(_hMin, 0, originalRelTop, rcMin.Width, originalHeight, false);
                     }
                     else
                     {
@@ -307,7 +336,8 @@ namespace LiteMonitor.src.UI.Helpers
                         int originalWidth = rcMin.Width + _lastUsedWidth;
 
                         if (originalWidth > 0 && originalRelLeft >= 0)
-                            MoveWindow(_hMin, originalRelLeft, 0, originalWidth, rcMin.Height, true);
+                            // [关键] bRepaint=false，理由同上（恢复路径也不能同步等 explorer 重绘）。
+                            MoveWindow(_hMin, originalRelLeft, 0, originalWidth, rcMin.Height, false);
                     }
                 }
                 _lastSqueezedWidth = -1;

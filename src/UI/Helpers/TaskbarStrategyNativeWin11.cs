@@ -81,6 +81,12 @@ namespace LiteMonitor.src.UI.Helpers
             // 没有修改系统窗口，无需恢复。
         }
 
+        /// <summary>浮层模式没有挤占状态，空实现。</summary>
+        public void ResetSqueezeState()
+        {
+            // 浮层模式不碰任务列表，无状态可复位。
+        }
+
         public IntPtr GetExpectedParent(IntPtr taskbarHandle)
         {
             // 期望“没有父窗口”。TaskbarWinHelper.SetPosition 用这个值和 GetParent 比对，

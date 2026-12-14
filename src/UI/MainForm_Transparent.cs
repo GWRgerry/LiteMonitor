@@ -2,6 +2,7 @@ using LiteMonitor.src.Core;
 using LiteMonitor.src.SystemServices;
 using LiteMonitor.src.UI;
 using LiteMonitor.src.UI.Helpers;
+using Microsoft.Win32;
 using System;
 using System.Drawing;
 using System.IO;
@@ -25,6 +26,11 @@ namespace LiteMonitor
 
         private Point _dragOffset;
         private bool _uiDragging = false;
+
+        // [电源] SystemEvents.PowerModeChanged 的订阅句柄。必须由字段持有：
+        // 用 lambda 直接 += 会让 -= 拿不到同一个委托实例，退订失败；
+        // 而 SystemEvents 是**静态**事件，退订失败就等于让它永久持有本 Form（泄漏 + 退出后仍回调）。
+        private PowerModeChangedEventHandler? _powerModeHandler;
 
         // 防止 Win11 自动隐藏无边框 + 无任务栏窗口
         protected override CreateParams CreateParams
@@ -171,6 +177,84 @@ namespace LiteMonitor
 
             // 3. 事件绑定
             BindEvents();
+
+            SubscribePowerEvents();
+
+            // [UI-STALL] 启动 UI 线程看门狗（线程池定时器，1s 一次）。
+            // 它独立于任务栏面板是否存在：主面板自身也可能卡住，且它是睡眠兜底的主要来源
+            //（广播丢失时靠墙钟/tick 戳差补发 RESUME）。重复调用无副作用。
+            UiThreadWatchdog.Start();
+        }
+
+        /// <summary>
+        /// 订阅 SystemEvents.PowerModeChanged，作为 WM_POWERBROADCAST 的二次确认。
+        ///
+        /// 线程模型：回调跑在 SystemEvents 自己的专用隐藏窗口线程上，**既不是 UI 线程也不是线程池**。
+        /// 所以回调里只允许写 PowerResumeMonitor 的静态字段（内部全是 Interlocked），
+        /// **绝不碰控件、绝不调 BeginInvoke**。回调必须 <1ms。
+        ///
+        /// 去重交给 PowerResumeMonitor：SystemEvents 的隐藏窗口也是顶层窗口，会与 WndProc
+        /// 重复收到同一次唤醒，靠 ResumeEpoch 的「同一轮只 +1」保证幂等。
+        ///
+        /// 订阅可能抛 InvalidOperationException / ExternalException（例如服务会话里没交互桌面），
+        /// 失败就只靠 WndProc，不能影响启动。
+        /// </summary>
+        private void SubscribePowerEvents()
+        {
+            try
+            {
+                _powerModeHandler = OnPowerModeChanged;
+                SystemEvents.PowerModeChanged += _powerModeHandler;
+            }
+            catch (Exception ex)
+            {
+                _powerModeHandler = null;
+                try { UiWidthLog.Note("[POWER] PowerModeChanged 订阅失败，仅靠 WndProc: " + ex.GetType().Name); } catch { }
+            }
+        }
+
+        private void UnsubscribePowerEvents()
+        {
+            try
+            {
+                if (_powerModeHandler != null)
+                {
+                    SystemEvents.PowerModeChanged -= _powerModeHandler;
+                    _powerModeHandler = null;
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 电源模式变化回调（SystemEvents 专用线程）。**只做静态字段写入**。
+        /// </summary>
+        private static void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            try
+            {
+                switch (e.Mode)
+                {
+                    case PowerModes.Suspend:
+                        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMSUSPEND);
+                        break;
+
+                    case PowerModes.Resume:
+                        // 这里无法区分 AUTOMATIC / CRITICAL / RESUMESUSPEND，
+                        // 按保守的 AUTOMATIC 处理；真要更精细的信息由 WndProc 那条路提供，
+                        // 两条路到 PowerResumeMonitor 后会被同一个 epoch 合并。
+                        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMRESUMEAUTOMATIC);
+                        break;
+
+                    default:
+                        // PowerModes.StatusChange 等：与唤醒无关，不处理
+                        break;
+                }
+            }
+            catch
+            {
+                // 静态事件回调里的异常绝不能外抛（会走到 AppDomain 未处理异常 → 崩溃弹窗）
+            }
         }
 
         private void BindEvents()
@@ -238,6 +322,21 @@ namespace LiteMonitor
 
         protected override void WndProc(ref Message m)
         {
+            // ---- 电源广播：必须排在这一方法所有分支之前 ----
+            // 只写静态时间戳，**绝不做窗口调用**：WM_POWERBROADCAST 是系统同步广播，
+            // 广播链上一个慢窗口会拖慢同机所有应用的恢复（正是本次要修的那类问题）。
+            //
+            // 为什么挂在 MainForm 而不是 TaskbarForm：LegacySqueeze 策略下 TaskbarForm 被
+            // SetParent 成 WS_CHILD 子窗口，**收不到广播**（装了 ExplorerPatcher 的机器正好走这条路）。
+            // MainForm 恒为顶层窗口，HideMainForm=true 只是 Hide()，句柄与消息泵都在。
+            if (m.Msg == PowerResumeMonitor.WM_POWERBROADCAST)
+            {
+                try { PowerResumeMonitor.OnBroadcast((int)m.WParam); }
+                catch { }
+                m.Result = (IntPtr)1; // 表示已处理
+                return;
+            }
+
             if (m.Msg == _wmTaskbarCreated && _wmTaskbarCreated != 0)
             {
                 // [Fix] Explorer 重启后，子窗口 TaskbarForm 会被销毁或失效。
@@ -347,6 +446,12 @@ namespace LiteMonitor
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            // [电源] 必须最先退订：SystemEvents 是静态事件，晚一步就可能带着已释放的 Form 再回调一次
+            UnsubscribePowerEvents();
+
+            // [UI-STALL] 停掉看门狗定时器（Dispose，不是 Stop 定时器语义的降级开关）
+            UiThreadWatchdog.Stop();
+
             _cfg.Save(); 
             TrafficLogger.Save(); 
             HardwareHistoryLogger.Save();

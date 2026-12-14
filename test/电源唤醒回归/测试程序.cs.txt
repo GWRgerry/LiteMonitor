@@ -1,0 +1,297 @@
+using System;
+using System.Threading;
+using LiteMonitor.src.UI.Helpers;
+
+// 睡眠唤醒后 explorer 被阻塞（WER AppHangXProcB1）修复的回归工程。
+// 覆盖 PowerResumeMonitor（冷静期阶段判定 / 探测配额 / 广播幂等 / 复位）与
+// UiThreadWatchdog（卡顿降级与解除），并钉住两组公开常量。
+//
+// 纪律：
+// 1. 不碰任何真实窗口：WaitShellReady 这类会 FindWindow/GetWindowRect 的入口一律不调用，
+//    只测纯判定逻辑，因此可以在任何机器（含无人值守）上安全运行。
+// 2. 不依赖真实时间流逝：Evaluate/ProbeDue/ProbeOnce 全部显式传 nowMs；
+//    读内部时钟的三个便捷属性（IsInCooldown / IsSlowMode / ShouldDeferHeavyUi）
+//    通过写公开字段 ResumeTick 造出「距恢复毫秒数」，全程不 sleep。
+// 3. 与方案文档的一处偏差按实际语义断言：CooldownMaxMs(30000) < SlowModeMs(60000)，
+//    慢速期的实际区间是 [软期结束点, 30000)，30s 之后一律 Running，
+//    「距恢复 59999ms 仍是 SlowMode」不成立，这里断言 Running。
+internal static class Program
+{
+    private static int _pass;
+    private static int _fail;
+
+    private static void Check(string name, bool ok, string detail = "")
+    {
+        if (ok) { _pass++; return; }
+        _fail++;
+        Console.WriteLine("FAIL: " + name + (detail.Length > 0 ? " -> " + detail : ""));
+    }
+
+    private static void EqInt(string name, int expected, int actual)
+        => Check(name, expected == actual, "期望=" + expected + " 实际=" + actual);
+
+    private static void EqLong(string name, long expected, long actual)
+        => Check(name, expected == actual, "期望=" + expected + " 实际=" + actual);
+
+    private static void EqBool(string name, bool expected, bool actual)
+        => Check(name, expected == actual, "期望=" + expected + " 实际=" + actual);
+
+    private static void EqState(string name, PowerResumeState expected, PowerResumeState actual)
+        => Check(name, expected == actual, "期望=" + expected + " 实际=" + actual);
+
+    [STAThread]
+    private static int Main()
+    {
+        TestA_StageTransitions();
+        TestB_ProbeDue();
+        TestC_ConvenienceProperties();
+        TestD_Watchdog();
+        TestE_Constants();
+
+        Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
+        Console.WriteLine(_fail == 0 ? "ALL-OK" : "SOME-FAILED");
+        return _fail == 0 ? 0 : 1;
+    }
+
+    // ================= A. PowerResumeMonitor 状态迁移 =================
+    private static void TestA_StageTransitions()
+    {
+        long now = Environment.TickCount64;
+
+        // A1/A2：Reset 后与 suspend 时都不进入冷静期
+        PowerResumeMonitor.Reset();
+        EqState("A1 Reset 后 Evaluate(now) 为 Running", PowerResumeState.Running, PowerResumeMonitor.Evaluate(now));
+        EqState("A2 Reset 后 Evaluate(now+1e6) 仍 Running", PowerResumeState.Running, PowerResumeMonitor.Evaluate(now + 1_000_000));
+
+        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMSUSPEND);
+        EqState("A3 suspend 后 Evaluate(now) 仍 Running", PowerResumeState.Running, PowerResumeMonitor.Evaluate(now));
+        EqLong("A4 suspend 不写 ResumeTick", 0, PowerResumeMonitor.ResumeTick);
+        Check("A5 suspend 只记 SuspendTick 供诊断", PowerResumeMonitor.SuspendTick != 0, "SuspendTick=" + PowerResumeMonitor.SuspendTick);
+
+        // A6：AUTOMATIC 立刻进入硬冷静期
+        PowerResumeMonitor.Reset();
+        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMRESUMEAUTOMATIC);
+        long r = PowerResumeMonitor.ResumeTick;
+        Check("A6 恢复广播写入 ResumeTick", r != 0, "ResumeTick=" + r);
+        EqState("A7 恢复瞬间为 HardCooldown", PowerResumeState.HardCooldown, PowerResumeMonitor.Evaluate(r));
+
+        // A8/A9：硬冷静期边界（等号属于下一档）
+        EqState("A8 距恢复 3999ms 仍 HardCooldown", PowerResumeState.HardCooldown, PowerResumeMonitor.Evaluate(r + 3999));
+        EqState("A9 距恢复 4000ms 进入 SoftCooldown", PowerResumeState.SoftCooldown, PowerResumeMonitor.Evaluate(r + 4000));
+
+        // A10/A11：软冷静期边界
+        EqState("A10 距恢复 9999ms 仍 SoftCooldown", PowerResumeState.SoftCooldown, PowerResumeMonitor.Evaluate(r + 9999));
+        EqState("A11 距恢复 10000ms 进入 SlowMode", PowerResumeState.SlowMode, PowerResumeMonitor.Evaluate(r + 10000));
+
+        // A12~A15：硬上限优先于 SlowModeMs
+        EqState("A12 距恢复 29999ms 仍 SlowMode", PowerResumeState.SlowMode, PowerResumeMonitor.Evaluate(r + 29999));
+        EqState("A13 距恢复 30000ms 被硬上限拉回 Running", PowerResumeState.Running, PowerResumeMonitor.Evaluate(r + 30000));
+        EqState("A14 距恢复 59999ms 为 Running（CooldownMaxMs 截断 SlowModeMs）", PowerResumeState.Running, PowerResumeMonitor.Evaluate(r + 59999));
+        EqState("A15 距恢复 60000ms 仍 Running", PowerResumeState.Running, PowerResumeMonitor.Evaluate(r + 60000));
+        Check("A16 常量前提：CooldownMaxMs < SlowModeMs",
+              PowerResumeMonitor.CooldownMaxMs < PowerResumeMonitor.SlowModeMs,
+              "Max=" + PowerResumeMonitor.CooldownMaxMs + " Slow=" + PowerResumeMonitor.SlowModeMs);
+        EqState("A17 时钟不单调（now 早于 ResumeTick）回落 Running", PowerResumeState.Running, PowerResumeMonitor.Evaluate(r - 1));
+
+        // A18/A19：同一轮重复广播只刷新时间戳、不 +1 epoch
+        PowerResumeMonitor.Reset();
+        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMRESUMEAUTOMATIC);
+        int e1 = PowerResumeMonitor.ResumeEpoch;
+        EqInt("A18 首次恢复 ResumeEpoch 为 1", 1, e1);
+        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMRESUMEAUTOMATIC);
+        EqInt("A19 同一轮重复 AUTOMATIC 不再 +1 epoch", e1, PowerResumeMonitor.ResumeEpoch);
+
+        // A20~A22：冷静期内（距上次广播 >2s）再来一次恢复 → 新纪元 + 重新计时
+        // 不 sleep：把公开字段 ResumeTick 拨回 5s 前，等价于「冷静期已过 5 秒」
+        long back = Environment.TickCount64 - 5000;
+        Interlocked.Exchange(ref PowerResumeMonitor.ResumeTick, back);
+        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMRESUMEAUTOMATIC);
+        EqInt("A20 距上次 >2s 的恢复 +1 epoch", e1 + 1, PowerResumeMonitor.ResumeEpoch);
+        Check("A21 新纪元刷新 ResumeTick 为当前时刻", PowerResumeMonitor.ResumeTick > back,
+              "old=" + back + " new=" + PowerResumeMonitor.ResumeTick);
+        EqState("A22 新纪元处重新从 HardCooldown 起算", PowerResumeState.HardCooldown,
+                PowerResumeMonitor.Evaluate(PowerResumeMonitor.ResumeTick));
+
+        // A23~A29：关键唤醒各阶段整体 +CriticalExtraMs(5000)
+        PowerResumeMonitor.Reset();
+        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMRESUMECRITICAL);
+        Check("A23 CRITICAL 置 FromCritical", PowerResumeMonitor.FromCritical);
+        long rc = PowerResumeMonitor.ResumeTick;
+        EqState("A24 关键唤醒 +4000 仍 HardCooldown", PowerResumeState.HardCooldown, PowerResumeMonitor.Evaluate(rc + 4000));
+        EqState("A25 关键唤醒 +8999 仍 HardCooldown", PowerResumeState.HardCooldown, PowerResumeMonitor.Evaluate(rc + 8999));
+        EqState("A26 关键唤醒 +9000 进入 SoftCooldown", PowerResumeState.SoftCooldown, PowerResumeMonitor.Evaluate(rc + 9000));
+        EqState("A27 关键唤醒 +14999 仍 SoftCooldown", PowerResumeState.SoftCooldown, PowerResumeMonitor.Evaluate(rc + 14999));
+        EqState("A28 关键唤醒 +15000 进入 SlowMode", PowerResumeState.SlowMode, PowerResumeMonitor.Evaluate(rc + 15000));
+        EqState("A29 关键唤醒 +30000 仍被硬上限拉回 Running", PowerResumeState.Running, PowerResumeMonitor.Evaluate(rc + 30000));
+        // 硬上限这一档不加 CriticalExtraMs，所以 +5000 只推移硬/软期边界，不会延长慢速期
+        EqState("A29a 关键唤醒 +29999 仍 SlowMode", PowerResumeState.SlowMode, PowerResumeMonitor.Evaluate(rc + 29999));
+        EqState("A29b 关键唤醒 +35000 为 Running（extra 未把慢速期延到 65000）", PowerResumeState.Running, PowerResumeMonitor.Evaluate(rc + 35000));
+
+        // A30~A33：PBT_POWERSETTINGCHANGE 不改任何状态
+        PowerResumeMonitor.Reset();
+        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMRESUMEAUTOMATIC);
+        long rt = PowerResumeMonitor.ResumeTick;
+        int ep = PowerResumeMonitor.ResumeEpoch;
+        bool fc = PowerResumeMonitor.FromCritical;
+        long st = PowerResumeMonitor.SuspendTick;
+        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_POWERSETTINGCHANGE);
+        EqLong("A30 POWERSETTINGCHANGE 后 ResumeTick 不变", rt, PowerResumeMonitor.ResumeTick);
+        EqInt("A31 POWERSETTINGCHANGE 后 ResumeEpoch 不变", ep, PowerResumeMonitor.ResumeEpoch);
+        EqBool("A32 POWERSETTINGCHANGE 后 FromCritical 不变", fc, PowerResumeMonitor.FromCritical);
+        EqLong("A33 POWERSETTINGCHANGE 后 SuspendTick 不变", st, PowerResumeMonitor.SuspendTick);
+
+        // A34~A39：Reset 完整复位
+        PowerResumeMonitor.Reset();
+        EqLong("A34 Reset 后 ResumeTick=0", 0, PowerResumeMonitor.ResumeTick);
+        EqInt("A35 Reset 后 ResumeEpoch=0", 0, PowerResumeMonitor.ResumeEpoch);
+        EqLong("A36 Reset 后 SuspendTick=0", 0, PowerResumeMonitor.SuspendTick);
+        EqBool("A37 Reset 后 FromCritical=false", false, PowerResumeMonitor.FromCritical);
+        EqBool("A38 Reset 后 FromUserInput=false", false, PowerResumeMonitor.FromUserInput);
+        EqState("A39 Reset 后 Evaluate(now) 回到 Running", PowerResumeState.Running, PowerResumeMonitor.Evaluate(now));
+    }
+
+    // ================= B. ProbeDue 探测配额 =================
+    private static void TestB_ProbeDue()
+    {
+        PowerResumeMonitor.Reset();
+        long now = Environment.TickCount64;
+        EqBool("B1 Running 下 ProbeDue 为 false", false, PowerResumeMonitor.ProbeDue(now));
+
+        PowerResumeMonitor.OnBroadcast(PowerResumeMonitor.PBT_APMRESUMEAUTOMATIC);
+        long r = PowerResumeMonitor.ResumeTick;
+        EqBool("B2 HardCooldown 起点 ProbeDue 为 false", false, PowerResumeMonitor.ProbeDue(r));
+        EqBool("B3 HardCooldown 末端 3999ms 仍为 false", false, PowerResumeMonitor.ProbeDue(r + 3999));
+        EqBool("B4 SlowMode 下 ProbeDue 为 false", false, PowerResumeMonitor.ProbeDue(r + 15000));
+
+        EqBool("B5 软期首次 ProbeDue 为 true", true, PowerResumeMonitor.ProbeDue(r + 5000));
+        EqBool("B6 同一时刻再调为 false（配额已用）", false, PowerResumeMonitor.ProbeDue(r + 5000));
+        EqBool("B7 499ms 后仍为 false", false, PowerResumeMonitor.ProbeDue(r + 5499));
+        EqBool("B8 满 1000ms 后再次放行为 true", true, PowerResumeMonitor.ProbeDue(r + 6000));
+        EqBool("B9 再满 1000ms 后仍为 true", true, PowerResumeMonitor.ProbeDue(r + 7000));
+        EqBool("B10 未满一个间隔时仍为 false", false, PowerResumeMonitor.ProbeDue(r + 7500));
+    }
+
+    // ================= C. 便捷属性（读内部时钟，用 ResumeTick 造相位） =================
+    private static void TestC_ConvenienceProperties()
+    {
+        PowerResumeMonitor.Reset();
+        EqBool("C1 Running 下 IsInCooldown=false", false, PowerResumeMonitor.IsInCooldown);
+        EqBool("C2 Running 下 IsSlowMode=false", false, PowerResumeMonitor.IsSlowMode);
+        EqBool("C3 Running 下 ShouldDeferHeavyUi=false", false, PowerResumeMonitor.ShouldDeferHeavyUi);
+
+        SetPhaseOffset(0);
+        EqBool("C4 HardCooldown 下 IsInCooldown=true", true, PowerResumeMonitor.IsInCooldown);
+        EqBool("C5 HardCooldown 下 IsSlowMode=false", false, PowerResumeMonitor.IsSlowMode);
+        EqBool("C6 HardCooldown 下 ShouldDeferHeavyUi=true", true, PowerResumeMonitor.ShouldDeferHeavyUi);
+
+        SetPhaseOffset(6000);
+        EqBool("C7 SoftCooldown 下 IsInCooldown=true", true, PowerResumeMonitor.IsInCooldown);
+        EqBool("C8 SoftCooldown 下 IsSlowMode=false", false, PowerResumeMonitor.IsSlowMode);
+        EqBool("C9 SoftCooldown 下 ShouldDeferHeavyUi=true", true, PowerResumeMonitor.ShouldDeferHeavyUi);
+
+        SetPhaseOffset(15000);
+        EqBool("C10 SlowMode 下 IsInCooldown=true", true, PowerResumeMonitor.IsInCooldown);
+        EqBool("C11 SlowMode 下 IsSlowMode=true", true, PowerResumeMonitor.IsSlowMode);
+        EqBool("C12 SlowMode 下 ShouldDeferHeavyUi=false（慢速期不算重活延后）", false, PowerResumeMonitor.ShouldDeferHeavyUi);
+
+        PowerResumeMonitor.Reset();
+        EqBool("C13 Reset 后 IsInCooldown=false", false, PowerResumeMonitor.IsInCooldown);
+    }
+
+    // 把「距最后一次恢复的毫秒数」直接造出来：三个便捷属性读的是内部时钟，无法传参。
+    private static void SetPhaseOffset(long offsetMs)
+        => Interlocked.Exchange(ref PowerResumeMonitor.ResumeTick, Environment.TickCount64 - offsetMs);
+
+    // ================= D. UiThreadWatchdog 降级 / 解除 =================
+    private static void TestD_Watchdog()
+    {
+        UiThreadWatchdog.Reset();
+        EqBool("D1 初始 IsDegraded=false", false, UiThreadWatchdog.IsDegraded);
+        EqInt("D2 初始 ThrottleMs=0", 0, UiThreadWatchdog.ThrottleMs);
+
+        // 第一次采样只建基线
+        UiThreadWatchdog.ProbeOnce(100_000, 1_000_000);
+        EqBool("D3 基线帧不降级", false, UiThreadWatchdog.IsDegraded);
+
+        // 第 1 次滞后超 DegradeMs(3000)：不够 DegradeStrikes(2)，不降级
+        Interlocked.Exchange(ref UiThreadWatchdog.LastTickStamp, 99_000);
+        UiThreadWatchdog.ProbeOnce(103_000, 1_001_000);
+        EqBool("D4 单次滞后 4000ms 不降级", false, UiThreadWatchdog.IsDegraded);
+        EqInt("D5 未降级时 ThrottleMs=0", 0, UiThreadWatchdog.ThrottleMs);
+
+        // 第 2 次连续超阈值：降级
+        Interlocked.Exchange(ref UiThreadWatchdog.LastTickStamp, 99_400);
+        UiThreadWatchdog.ProbeOnce(103_600, 1_002_000);
+        EqBool("D6 连续 2 次超阈值降级", true, UiThreadWatchdog.IsDegraded);
+        EqInt("D7 降级时 ThrottleMs=2000", 2000, UiThreadWatchdog.ThrottleMs);
+
+        // 降级后要连续 RecoverProbes(10) 次正常才解除
+        long run = 103_600;
+        long wall = 1_002_000;
+        for (int i = 1; i <= 9; i++)
+        {
+            run += 1000;
+            wall += 1000;
+            Interlocked.Exchange(ref UiThreadWatchdog.LastTickStamp, run - 500);
+            UiThreadWatchdog.ProbeOnce(run, wall);
+        }
+        EqBool("D8 连续 9 次正常后仍降级", true, UiThreadWatchdog.IsDegraded);
+
+        run += 1000;
+        wall += 1000;
+        Interlocked.Exchange(ref UiThreadWatchdog.LastTickStamp, run - 500);
+        UiThreadWatchdog.ProbeOnce(run, wall);
+        EqBool("D9 连续 10 次正常后解除降级", false, UiThreadWatchdog.IsDegraded);
+        EqInt("D10 解除后 ThrottleMs=0", 0, UiThreadWatchdog.ThrottleMs);
+
+        // 睡眠识别：墙钟大跳、tick 戳几乎不动 → 不降级，且补发一次恢复广播
+        UiThreadWatchdog.Reset();
+        PowerResumeMonitor.Reset();
+        UiThreadWatchdog.ProbeOnce(500_000, 2_000_000);
+        Interlocked.Exchange(ref UiThreadWatchdog.LastTickStamp, 499_000);
+        UiThreadWatchdog.ProbeOnce(500_400, 2_010_000);
+        EqBool("D11 睡眠帧不降级", false, UiThreadWatchdog.IsDegraded);
+        Check("D12 睡眠帧补发 RESUME，写入 ResumeTick", PowerResumeMonitor.ResumeTick != 0,
+              "ResumeTick=" + PowerResumeMonitor.ResumeTick);
+
+        UiThreadWatchdog.Reset();
+        PowerResumeMonitor.Reset();
+    }
+
+    // ================= E. 常量钉住 =================
+    private static void TestE_Constants()
+    {
+        EqInt("E1 WM_POWERBROADCAST", 0x0218, PowerResumeMonitor.WM_POWERBROADCAST);
+        EqInt("E2 PBT_APMSUSPEND", 0x0004, PowerResumeMonitor.PBT_APMSUSPEND);
+        EqInt("E3 PBT_APMRESUMECRITICAL", 0x0006, PowerResumeMonitor.PBT_APMRESUMECRITICAL);
+        EqInt("E4 PBT_APMRESUMESUSPEND", 0x0007, PowerResumeMonitor.PBT_APMRESUMESUSPEND);
+        EqInt("E5 PBT_APMRESUMEAUTOMATIC", 0x0012, PowerResumeMonitor.PBT_APMRESUMEAUTOMATIC);
+        EqInt("E6 PBT_POWERSETTINGCHANGE", 0x8013, PowerResumeMonitor.PBT_POWERSETTINGCHANGE);
+        EqInt("E7 CooldownHardMs", 4000, PowerResumeMonitor.CooldownHardMs);
+        EqInt("E8 CooldownSoftMs", 10000, PowerResumeMonitor.CooldownSoftMs);
+        EqInt("E9 CooldownMaxMs", 30000, PowerResumeMonitor.CooldownMaxMs);
+        EqInt("E10 SlowModeMs", 60000, PowerResumeMonitor.SlowModeMs);
+        EqInt("E11 ProbeIntervalMs", 1000, PowerResumeMonitor.ProbeIntervalMs);
+        EqInt("E12 CriticalExtraMs", 5000, PowerResumeMonitor.CriticalExtraMs);
+        EqInt("E13 UiThreadWatchdog.PollMs", 1000, UiThreadWatchdog.PollMs);
+        EqInt("E14 UiThreadWatchdog.WarnMs", 1000, UiThreadWatchdog.WarnMs);
+        EqInt("E15 UiThreadWatchdog.DegradeMs", 3000, UiThreadWatchdog.DegradeMs);
+        EqInt("E16 UiThreadWatchdog.DegradeStrikes", 2, UiThreadWatchdog.DegradeStrikes);
+        EqInt("E17 UiThreadWatchdog.CriticalMs", 10000, UiThreadWatchdog.CriticalMs);
+        EqInt("E18 UiThreadWatchdog.RecoverProbes", 10, UiThreadWatchdog.RecoverProbes);
+        EqInt("E19 UiThreadWatchdog.ThrottleValueMs", 2000, UiThreadWatchdog.ThrottleValueMs);
+
+        // 阶段顺序不变量：硬 < 软 < 硬上限 <= 慢速期总长；警戒 < 降级 < 临界
+        Check("E20 阶段时长递增不变量",
+              PowerResumeMonitor.CooldownHardMs < PowerResumeMonitor.CooldownSoftMs
+              && PowerResumeMonitor.CooldownSoftMs < PowerResumeMonitor.CooldownMaxMs
+              && UiThreadWatchdog.WarnMs < UiThreadWatchdog.DegradeMs
+              && UiThreadWatchdog.DegradeMs < UiThreadWatchdog.CriticalMs,
+              "");
+        Check("E21 探测间隔 = 采样间隔（每秒一次）",
+              PowerResumeMonitor.ProbeIntervalMs == UiThreadWatchdog.PollMs,
+              "Probe=" + PowerResumeMonitor.ProbeIntervalMs + " Poll=" + UiThreadWatchdog.PollMs);
+        EqInt("E22 PowerResumeState.Running 序号为 0", 0, (int)PowerResumeState.Running);
+        EqInt("E23 PowerResumeState.SlowMode 序号为 3", 3, (int)PowerResumeState.SlowMode);
+    }
+}

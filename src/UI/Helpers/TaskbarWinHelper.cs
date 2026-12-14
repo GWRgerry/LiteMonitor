@@ -52,6 +52,13 @@ namespace LiteMonitor.src.UI.Helpers
         /// 返回 true 表示本次确实动了窗口（调用方可据此判断是否发生了重排）。
         /// </summary>
         bool EnsureOnTop();
+
+        /// <summary>
+        /// 复位挤占状态基准（睡眠唤醒 / 句柄重建后由 RunResumeRecovery 调用）。
+        /// 只有 Win10 式挤占布局有状态可复位，浮层策略为空实现。
+        /// 只清基准、不重建窗口、不做任何跨进程调用。
+        /// </summary>
+        void ResetSqueezeState();
     }
 
     internal static class NativeMethods
@@ -334,6 +341,12 @@ namespace LiteMonitor.src.UI.Helpers
         public void RestoreTaskbar()
         {
             _strategy.Restore();
+        }
+
+        /// <summary>复位挤占状态基准（唤醒恢复流程第 3 步调用）。</summary>
+        public void ResetSqueezeState()
+        {
+            _strategy.ResetSqueezeState();
         }
 
         // =================================================================

@@ -92,6 +92,12 @@ namespace LiteMonitor.src.UI.Helpers
         {
             if (!_form.Visible) return;
 
+            // [唤醒冷静期] 10s 一次的置顶兜底会走 RefreshTopMost(forceReinsert:true)，
+            // 那是 NOTOPMOST→TOPMOST 的重排（SetWindowPos + 可能的样式改写），属于重活。
+            // 唤醒后 explorer 正在重建任务栏，这一下会让它等我们的窗口过程返回，所以整轮跳过：
+            // 冷静期最多 30s（CooldownMaxMs 硬上限），之后自动恢复，不需要补做。
+            if (PowerResumeMonitor.IsInCooldown) return;
+
             if (_cfg.TopMost)
             {
                 if (!_winHelper.IsTopMostStyleApplied())

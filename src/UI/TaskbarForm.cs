@@ -3,6 +3,7 @@ using LiteMonitor.src.UI.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Threading;
 using System.Windows.Forms;
 using static LiteMonitor.src.UI.Helpers.NativeMethods;
 
@@ -71,6 +72,18 @@ namespace LiteMonitor
         // 两者都不激活窗口、不抢焦点。
         private readonly TaskbarZOrderGuard _zOrderGuard;
 
+        // ---- 睡眠唤醒冷静期 / UI 降级节流（见 PowerResumeMonitor、UiThreadWatchdog）----
+        // 上一次「真正干活」的 Tick 时刻（TickCount64）。冷静期与降级节流都按它算间隔：
+        // 定时器在某次卡顿里可能积压多次回调，按 Interval 算会立刻把积压的回调全放行。
+        private long _lastRealTick;
+
+        // 最近一次执行过唤醒恢复流程的 ResumeEpoch。同一次唤醒会被 WndProc 与 SystemEvents
+        // 两路广播重复投递（只刷新时间戳、不 +1 epoch），按 epoch 去重保证恢复流程只跑一次。
+        private int _handledResumeEpoch = -1;
+
+        // 冷静期/降级期把右键菜单投递到消息队列时，防止连点重复建菜单。
+        private bool _menuPending;
+
         public TaskbarForm(Settings cfg, UIController ui, MainForm mainForm)
         {
             _cfg = cfg;
@@ -104,6 +117,11 @@ namespace LiteMonitor
 
             // 鼠标悬浮提示初始化
             _tooltipHelper = new TaskbarTooltipHelper(this, _cfg, _ui);
+
+            // 构造阶段已经做过 FindHandles / AttachToTaskbar / ReloadLayout，
+            // 把当前 epoch 记成「已处理」，否则下面这第一次 Tick 会再整条重跑一遍恢复流程
+            // （上一次真实唤醒的 epoch 与本实例无关，真正的新唤醒会让 epoch 再 +1）。
+            _handledResumeEpoch = PowerResumeMonitor.ResumeEpoch;
 
             Tick();
         }
@@ -213,14 +231,15 @@ namespace LiteMonitor
                 // [模态] 两条配合的改动：
                 // 1) 先把面板自己恢复成可用状态。窗口被模态循环禁用时点击根本进不到 WndProc，
                 //    这一句是兜底（WM_ENABLE 那条路径通常已经先恢复了）。
-                // 2) 改为同步弹菜单，不再 BeginInvoke。点击是在 wParam 的鼠标释放消息里处理的，
+                // 2) 常规路径仍同步弹菜单，不再 BeginInvoke。点击是在 wParam 的鼠标释放消息里处理的，
                 //    同步弹出可以让菜单立刻跟上这次输入；投递到消息队列会晚一拍，
                 //    菜单可能在鼠标捕获已经转移之后才出现。
                 // 实测：模态期间 ContextMenuStrip.Show 正常工作，菜单不会被模态循环关掉，
                 // 设置页也不受影响（仍 enabled、仍可见）。
+                // [唤醒冷静期] 只有冷静期/降级期才由 ShowContextMenuOrDefer 改成投递，见那里的说明。
                 _zOrderGuard?.EnsureEnabled();
-                ShowContextMenu();
-                return; 
+                ShowContextMenuOrDefer();
+                return;
             }
 
             // [Fix] 强制拦截双击事件
@@ -232,7 +251,27 @@ namespace LiteMonitor
                 // 不做强制置顶：会话刚弹出的窗口（尤其模态设置页）不该被面板反压在下面。
                 // 面板自身的可见性由 Tick 的常规置顶逻辑与前台变化监听负责。
                 _zOrderGuard?.EnsureEnabled();
-                _bizHelper.HandleDoubleClick(_mainForm, _ui);
+
+                // [唤醒冷静期] 双击默认动作是开设置页 / 任务管理器 / 关主面板，都算重活：
+                // 唤醒瞬间在这里同步做，explorer 会一直等我们返回（AppHangXProcB1）。
+                // 冷静期与降级期改成投递到消息队列，这一拍只把消息收下、立刻返回。
+                // 常规路径必须保持同步（回调晚一拍会让双击动作看起来没响应）。
+                if (PowerResumeMonitor.ShouldDeferHeavyUi || UiThreadWatchdog.IsDegraded)
+                {
+                    try
+                    {
+                        BeginInvoke(new Action(() => _bizHelper.HandleDoubleClick(_mainForm, _ui)));
+                    }
+                    catch
+                    {
+                        // 句柄正在销毁时投递会抛 InvalidOperationException：这一拍丢掉即可，
+                        // 绝不能在 WndProc 里同步再跑一遍重活
+                    }
+                }
+                else
+                {
+                    _bizHelper.HandleDoubleClick(_mainForm, _ui);
+                }
                 return;
             }
 
@@ -265,6 +304,31 @@ namespace LiteMonitor
             }
 
             _currentMenu.Show(Cursor.Position);
+        }
+
+        /// <summary>
+        /// 右键菜单入口：常规路径保持同步弹出（见 WndProc 里的说明），
+        /// 只有冷静期/降级期才把建菜单投递到消息队列，避免在唤醒瞬间让 explorer 等我们。
+        /// </summary>
+        private void ShowContextMenuOrDefer()
+        {
+            if (PowerResumeMonitor.ShouldDeferHeavyUi || UiThreadWatchdog.IsDegraded)
+            {
+                if (_menuPending) return;
+                _menuPending = true;
+                try
+                {
+                    BeginInvoke(new Action(() => { _menuPending = false; ShowContextMenu(); }));
+                }
+                catch
+                {
+                    // 句柄正在销毁：投递失败，必须复位标记，否则菜单会被永久卡住
+                    _menuPending = false;
+                }
+                return;
+            }
+
+            ShowContextMenu();
         }
 
         /// <summary>
@@ -380,6 +444,53 @@ namespace LiteMonitor
 
         private void Tick()
         {
+            // ====================================================================
+            // [唤醒冷静期 / 降级节流] 必须放在所有跨进程窗口调用之前
+            // ====================================================================
+            // 睡眠唤醒瞬间 explorer 正在重建任务栏，而我们对它的窗口做的是跨进程同步调用
+            // （FindWindow / SetParent / SetWindowPos / MoveWindow）。这段时间里每调一次都可能让
+            // explorer 的 UI 线程等在我们的窗口过程上（AppHangXProcB1）。所以下面三条判断
+            // 一律在「第一个真正干活的语句」之前，命中就只重画一帧然后立刻返回。
+            //
+            // 注意：这里不能用 _timer.Stop() / 改 Interval —— 停了就没人恢复，
+            // 改 Interval 又会让恢复时间取决于设置里的刷新率。一律「早退但不改定时器」。
+            long now = Environment.TickCount64;
+
+            // 先写看门狗的时间戳：它判「UI 线程是否卡死」靠的就是我们自己报告活着。
+            Interlocked.Exchange(ref UiThreadWatchdog.LastTickStamp, now);
+
+            PowerResumeState state = PowerResumeMonitor.Evaluate(now);
+            if (state != PowerResumeState.Running)
+            {
+                // 硬冷静期：绝对静默，零跨进程调用，只按旧 _cols 重画（面板不空白）。
+                if (state == PowerResumeState.HardCooldown) { Invalidate(); return; }
+
+                // 慢速期：完整逻辑但降频——1s 内最多跑一次真实 tick。
+                if (state == PowerResumeState.SlowMode && now - _lastRealTick < 1000) { Invalidate(); return; }
+
+                // 软冷静期：只读探测，每秒最多放行一次真实 tick（配额由 ProbeDue 抢占）。
+                if (state == PowerResumeState.SoftCooldown && !PowerResumeMonitor.ProbeDue(now)) { Invalidate(); return; }
+            }
+
+            // 降级节流：看门狗判定 UI 线程卡顿后，把 Tick 降到 ThrottleMs(2000) 一次。
+            // 定时器在某次卡顿里可能积压多次回调，所以按「距上次真实 tick」算间隔。
+            if (UiThreadWatchdog.ThrottleMs > 0 && now - _lastRealTick < UiThreadWatchdog.ThrottleMs)
+            {
+                Invalidate();
+                return;
+            }
+
+            // 唤醒后的恢复流程：同一个 epoch 只跑一次，整条流程自己吞异常。
+            int epoch = PowerResumeMonitor.ResumeEpoch;
+            if (epoch != _handledResumeEpoch)
+            {
+                _handledResumeEpoch = epoch;
+                RunResumeRecovery();
+                return;
+            }
+
+            _lastRealTick = now;
+
             // [窗口层] 第一轮 Tick 时窗口句柄已创建，可以安装前台变化监听了（只需装一次）。
             // 之后每次前台窗口变化都会立刻补一次置顶，所以「焦点切到任务栏」「开始菜单展开」
             // 这类场景不用等下一次 Tick；这里的低频兜底只处理钩子漏掉的情况
@@ -399,7 +510,10 @@ namespace LiteMonitor
                 _lastFindHandleTime = DateTime.Now;
             }
 
-            if (Math.Abs(Environment.TickCount) % 5000 < _cfg.RefreshMs) _bizHelper.CheckTheme();
+            // [Fix] 原写法 Math.Abs(Environment.TickCount) 在 TickCount 回绕到 int.MinValue 时抛 OverflowException
+            // （每 24.855 天一次，长期只睡眠不关机的机器必中），异常走 Program.LogCrash → MessageBox 模态，
+            // 正好把正在等我们返回的 explorer 按死。改用 TickCount64 永不回绕。
+            if (Environment.TickCount64 % 5000 < _cfg.RefreshMs) _bizHelper.CheckTheme();
 
             // [Fix Part 1] 防空数据保护
             // 使用临时变量接收，先判断数据有效性，再赋值给成员变量 _cols
@@ -513,6 +627,83 @@ namespace LiteMonitor
             _tooltipHelper.UpdateContent();
 
             Invalidate();
+        }
+
+        /// <summary>
+        /// 睡眠唤醒后的恢复流程：按 10 步固定顺序把整条链路重建一遍。
+        ///
+        /// 为什么需要它：唤醒/远程会话切换后，面板可能挂在 explorer 重建前的旧句柄上、
+        /// 宽度是按旧 DPI 测的、任务列表的挤占状态也是上一轮的。逐条自愈的常规逻辑要跑好几个
+        /// tick 才能收敛（签名去抖 2 tick、宽度护栏 3 tick），这段时间面板是错位或空白的，
+        /// 所以这里一次性按依赖顺序重来一遍。
+        ///
+        /// 顺序不能调：句柄 → 挤占状态 → 挂载 → 矩形 → 布局（重读 DPI）→ 宽度 → 定位 → Z 序 → 悬浮窗。
+        /// 全程 try/catch：任何一步失败都记日志并让本 epoch 重跑（_handledResumeEpoch 回退），
+        /// 绝不抛出——抛出会走 Program.LogCrash 弹模态框，正好把等我们的 explorer 按住。
+        /// </summary>
+        private void RunResumeRecovery()
+        {
+            int epoch = _handledResumeEpoch;
+            int failStep = 1;
+            try
+            {
+                // 1. 等 explorer 把任务栏重建出来（窗口存在、尺寸合理、DPI 可读）。
+                //    没就绪就整条重来，绝不带着旧句柄往下走。
+                failStep = 1;
+                if (!PowerResumeMonitor.WaitShellReady())
+                {
+                    _handledResumeEpoch = epoch - 1; // 下个 tick 重跑
+                    return;
+                }
+
+                // 2. 重新找句柄：唤醒后 Shell_TrayWnd / ReBarWindow32 / MSTaskSwWClass 可能都是新建的。
+                failStep = 2;
+                _bizHelper.FindHandles();
+
+                // 3. 复位挤占状态：上一轮的 _lastSqueezedWidth 等基准在 explorer 重建后完全失效，
+                //    不复位会把「已挤占」的旧基准套到新任务列表上，算出一个反向的偏移。
+                failStep = 3;
+                _bizHelper.ResetSqueezeState();
+
+                // 4. 重新挂载（SetParent 到新的 ReBar / 或退回顶层浮层）。
+                failStep = 4;
+                _bizHelper.AttachToTaskbar();
+
+                // 5. 重新读任务栏矩形：定位与高度都按它算。
+                failStep = 5;
+                _bizHelper.UpdateTaskbarRect();
+
+                // 6. 重建 HorizontalLayout：它只在构造时快照 DPI，唤醒后 DPI 可能已经变了。
+                //    这一步内部会自己 ApplyLayeredStyle / CheckTheme / ReloadMode。
+                failStep = 6;
+                ReloadLayout();
+
+                // 7. 宽度护栏：只接受可信宽度，测量失效时（远程会话刚恢复）保留旧值。
+                failStep = 7;
+                if (TaskbarPanelWidth.IsSane(_layout.PanelWidth)) Width = _layout.PanelWidth;
+
+                // 8. 按新宽度、新矩形重新定位。
+                failStep = 8;
+                _bizHelper.UpdatePlacement(Width);
+
+                // 9. 强制重排一次 Z 序：唤醒后任务栏/开始菜单往往已经排到面板上面。
+                //    force:true 跳过「是否被压住」的判断与限流，因为这一步就是恢复动作本身。
+                failStep = 9;
+                _zOrderGuard?.EnsureVisible(force: true);
+
+                // 10. 悬浮窗模式按当前设置重挂（唤醒后鼠标事件可能已经失效）。
+                failStep = 10;
+                _tooltipHelper.ReloadMode();
+
+                _lastRealTick = Environment.TickCount64;
+                UiWidthLog.Note("[RESUME] epoch=" + epoch + " 恢复流程完成");
+            }
+            catch (Exception ex)
+            {
+                // 任何一步失败：记日志 + 让下个 tick 重跑。绝不向外抛（见方法注释）。
+                UiWidthLog.Note("[RESUME] step" + failStep + " 失败: " + ex.Message);
+                _handledResumeEpoch = epoch - 1;
+            }
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)

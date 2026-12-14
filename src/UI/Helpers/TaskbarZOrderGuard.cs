@@ -123,6 +123,12 @@ namespace LiteMonitor.src.UI.Helpers
         public bool EnsureVisible(bool force = false)
         {
             if (_disposed) return false;
+
+            // [唤醒冷静期] 冷静期（硬/软/慢速）里不做任何跨进程 Z 序调用：SetWindowPos 到
+            // explorer 的窗口上会让它等我们的窗口过程返回（AppHangXProcB1）。
+            // force 例外——那正是唤醒恢复流程本身（RunResumeRecovery 第 9 步）要的那一次。
+            if (!force && PowerResumeMonitor.IsInCooldown) return false;
+
             if (!_form.IsHandleCreated || _form.IsDisposed) return false;
 
             IntPtr hwnd = _form.Handle;
@@ -130,7 +136,11 @@ namespace LiteMonitor.src.UI.Helpers
             if (!IsWindowVisible(hwnd)) return false; // 面板自己就不显示（用户隐藏），别抢着置顶
 
             int now = Environment.TickCount;
-            if (!force && unchecked(now - _lastReassertTick) < MinReassertIntervalMs) return false;
+
+            // 慢速期把兜底重排从 250ms 降到 1000ms：explorer 刚缓过来，别再拿 SetWindowPos 去敲它。
+            // now 仍用 int（Environment.TickCount）+ unchecked 差值，保持原有回绕安全的写法。
+            int minInterval = PowerResumeMonitor.IsSlowMode ? 1000 : MinReassertIntervalMs;
+            if (!force && unchecked(now - _lastReassertTick) < minInterval) return false;
 
             // 没人压着就不动 Z 序：无谓的重排会让上层窗口跟着重绘一次。
             if (!force && !IsLikelyCovered(hwnd)) return false;

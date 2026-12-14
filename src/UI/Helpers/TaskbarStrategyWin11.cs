@@ -98,6 +98,12 @@ namespace LiteMonitor.src.UI.Helpers
             // Win11 模式没有修改系统窗口，不需要恢复
         }
 
+        /// <summary>Win11 挂载模式没有挤占状态，空实现。</summary>
+        public void ResetSqueezeState()
+        {
+            // 不挤占任务列表，无状态可复位。
+        }
+
         public IntPtr GetExpectedParent(IntPtr taskbarHandle)
         {
             return taskbarHandle;

@@ -32,7 +32,7 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 19 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`多设备键回归`、`多设备标签回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`。
+- `test/` 下 21 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`多设备键回归`、`多设备标签回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`、`文本指标回归`、`电源唤醒回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
   `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限；
   `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`），
@@ -59,7 +59,10 @@ dotnet build LiteMonitor.sln -c Release
   之后再访问 `MonitorLayout`，因此一档一个进程，缩放值从 `args[0]` 传）；
   `设置页配色回归` 覆盖 `UIColors` 的浅色回退逐字段等于旧值、`ApplyDark` 确实产出深色且卡片与主背景有层次、
   `UiFollowTheme` 开关与 `FollowTheme` 标记的联动，并在 `resources/themes` 的每套主题下断言
-  正文/卡片文字对比度 ≥4.5:1、次要文字 ≥3:1（WCAG 相对亮度）。
+  正文/卡片文字对比度 ≥4.5:1、次要文字 ≥3:1（WCAG 相对亮度）；
+  `电源唤醒回归` 覆盖 `PowerResumeMonitor` 的阶段阶梯（Hard 4000 / Soft 10000 / Slow 60000 / 硬上限 30000，
+  Critical 各边界 +5000）、重复广播幂等、`ProbeDue` 每秒一次配额、`UiThreadWatchdog` 的连续 2 次降级与连续 10 次解除、
+  以及两个类的全部公开常量（99 项，HintPath 引用已构建 dll，需先 `dotnet build LiteMonitor.sln -c Release`）。
 
 ```powershell
 dotnet run --project test/电池回归/电池回归.csproj -c Release
@@ -74,9 +77,10 @@ dotnet run --project test/多设备键回归/多设备键回归.csproj -c Releas
 dotnet run --project test/多设备标签回归/多设备标签回归.csproj -c Release      # 365 项断言
 dotnet run --project test/主题跟随回归/主题跟随回归.csproj -c Release          # 28 项断言
 dotnet run --project test/着色规则回归/着色规则回归.csproj -c Release          # 203 项断言
-dotnet run --project test/网页主题回归/网页主题回归.csproj -c Release          # 98 项断言
 dotnet run --project test/设置行宽度回归/设置行宽度回归.csproj -c Release      # 23 项断言/档，需传缩放
 dotnet run --project test/设置页配色回归/设置页配色回归.csproj -c Release      # 55 项断言
+dotnet run --project test/网页主题回归/网页主题回归.csproj -c Release          # 105 项断言
+dotnet run --project test/电源唤醒回归/电源唤醒回归.csproj -c Release          # 99 项断言
 ```
 
 - **改 `src/Core` 或 WebServer 的公共代码时注意 `test/反馈核验`**：该工程 `EnableDefaultCompileItems=false`，
@@ -189,4 +193,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 多设备项在设置页的落点：`MonitorPage` 的任务栏分支直接排除全部多设备键（任务栏设计上不显示它们），`ThresholdPage` 只列出「用户真勾选了这台设备」的项（`MultiDeviceKeys.IsDeviceItemEnabled`）。**取值层**也要拦：`HardwareValueProvider.GetValue` 的 default 分支入口用 `IsDeviceItemEnabled` 返回 null 并清掉 `_lastValidMap`——网页端按「有没有值」判断是否显示，不拦的话勾了 DISK2 之后未勾选的 DISK3 也会冒出来。
 - 网页卡片网格与折线只有一处配置：`WebUiConfig` 的 `AutoFit`/`GridCols`/`GridRows`/`CardSpans`/`ChartMetrics`/`ChartPoints`，清洗在 `Normalize()`（行列 0..8，跨度必须是 `1x1`..`4x4`，非法项直接丢弃；每卡最多 6 条曲线，**空列表要保留**——它表示「这张卡不画曲线」，与「没配置」不同）。网页侧网格由 `applyGrid()` 写 `--grid-cols/--grid-rows/--card-h` 并打 `html[data-grid='fit'|'fit-scroll'|'manual']`，多线由 `buildChartSvgMulti` 每系列**各自归一化**（量纲不同，共用 y 轴会把小量纲压平）。改这两段 CSS/JS 时**不要压掉窄屏的两条 @media 查询**（`max-width:600px` 上下堆叠、`orientation:landscape and max-height:520px` 双列），否则手机端大号数值会被卡片右边缘裁掉。
 - 任务栏自定义颜色现在是浅/深两套：`src/Core/TaskbarCustomColors.cs` 的 `Resolve(cfg)` 按 `UseDarkScheme` 取那套，旧的 `TaskbarColorLabel/Safe/Warn/Crit/Bg` 就是浅色那套（保证老配置不变），深色那套是 `...Dark` 后缀字段。设置页的「预览另一套」只写 `[JsonIgnore] TaskbarPreviewOtherScheme` 并即时刷新任务栏（`TaskbarForm.RefreshThemeNow()`），**保存或关闭设置页时必须复位**，不要把它落库。
+
+- 睡眠唤醒后的行为由两处纯类决定（2026-12-14 新增，修 WER `AppHangXProcB1`）：`src/UI/Helpers/PowerResumeMonitor.cs` 的静态状态机与 `src/UI/Helpers/UiThreadWatchdog.cs` 的看门狗。
+  **基线**是 HardCooldown 4s（零跨进程调用）→ SoftCooldown 10s（每秒最多一次 `ProbeDue` 放行的 tick）→ SlowMode 60s（Tick 降到 1s 一次）→ Running，硬上限 `CooldownMaxMs=30000` 无条件回 Running；关键唤醒 `PBT_APMRESUMECRITICAL` 各边界 +5s；用户输入唤醒 `PBT_APMRESUMESUSPEND` 把软期缩到 5s。同一次唤醒的重复广播（WndProc 与 `SystemEvents.PowerModeChanged` 两条路）只刷新 `ResumeTick` 不重复 `ResumeEpoch`（2s 去重窗口）。
+  电源广播**必须挂在 `MainForm` 的 WndProc**（`WM_POWERBROADCAST=0x0218`）：LegacySqueeze 下 `TaskbarForm` 被 `SetParent` 成 WS_CHILD 子窗口，收不到广播。`OnBroadcast` 里只写 Interlocked 字段，**绝不做窗口调用或 I/O**（系统同步广播）。`SystemEvents.PowerModeChanged` 回调跑在专用隐藏窗口线程上，只写静态字段、绝不碰控件。
+  `TaskbarForm.Tick()` 开头必须按序：写 `UiThreadWatchdog.LastTickStamp` → `PowerResumeMonitor.Evaluate(now)` 早退（Hard 只 `Invalidate()` 重画旧帧、Soft 看 `ProbeDue`、SlowMode 限 1s 一次）→ `UiThreadWatchdog.ThrottleMs` 节流 → `ResumeEpoch` 变化时跑 `RunResumeRecovery()`。**不要 `_timer.Stop()` / 不要改 `_timer.Interval`**：停了没人恢复、改了会和 `ApplyRefreshRate` 打架。
+  恢复流程 `RunResumeRecovery()` 的 10 步顺序不能调：`WaitShellReady`（Shell_TrayWnd 存在且宽>0、高>=24、DPI>0）→ `FindHandles` → `ResetSqueezeState` → `AttachToTaskbar` → `UpdateTaskbarRect` → `ReloadLayout`（必须重建 HorizontalLayout 以重读 DPI）→ 宽度护栏 `TaskbarPanelWidth.IsSane` → `UpdatePlacement` → `EnsureVisible(force:true)` → `ReloadMode`。任一步异常只记 `UiWidthLog.Note("[RESUME] stepN ...")` 并把 `_handledResumeEpoch` 回退重跑，**绝不外抛**（会走 `Program.LogCrash` → 弹窗 → 把 explorer 按死）。
+  重活条件化延后：`WM_RBUTTONUP` 的 `ShowContextMenu()` 与 `WM_LBUTTONDBLCLK` 的 `HandleDoubleClick()` 只在 `PowerResumeMonitor.ShouldDeferHeavyUi || UiThreadWatchdog.IsDegraded` 时改 `BeginInvoke`，**常规路径必须保持同步**（现有注释：晚一拍会让菜单在鼠标捕获转移后才出现）。`EnsureEnabled()` 永远同步。
+  `TaskbarZOrderGuard.EnsureVisible` 冷静期早退（`force` 除外）、SlowMode 限流 1s；`MainFormBizHelper.TopMostTick` 冷静期整轮跳过；`Program.LogCrash` 在冷静期/降级期只写日志不弹 `MessageBox`；`TaskbarForm` 的 `Environment.TickCount` 已换 `TickCount64`（原写法每 24.8 天在 `int.MinValue` 抛 `OverflowException`）。`TaskbarStrategyWin10` 的 `MoveWindow(..., bRepaint)` 全部改 `false`（让 explorer 自己重绘，不在我们调用栈里同步重绘它）。
+  `UiThreadWatchdog` 必须用 `System.Threading.Timer`（线程池）——WinForms Timer 跑在被监视的 UI 线程上，UI 卡死它也不跑。判定：`runDelta>CriticalMs(10000)` 强制降级；`runDelta>DegradeMs(3000)` 连续 `DegradeStrikes(2)` 次降级（`ThrottleMs=2000`）；`runDelta>WarnMs(1000)` 只写日志；连续 `RecoverProbes(10)` 次正常解除。`wallDelta>5000 && runDelta<500` 判系统睡眠（广播可能丢）并补发 `OnBroadcast(PBT_APMRESUMEAUTOMATIC)`。改阈值要同步改 `test/电源唤醒回归`（99 项，常量全部钉住）。
+
+- 网页端圆环比例由 `pct` 直接驱动（`.ring-svg` **不要**再写 `rotate(-90deg)`，SVG path 本身就是 12 点顺时针）；`<path>` 带 `pathLength='100'`，`stroke-dasharray` 写 `pct 100`；0%/100% 用 `butt` 线帽避免圆点残留。
+  网页历史折线按**时间窗口**裁剪：`WebUiConfig.ChartWindowMinutes`（默认 5，Normalize 夹 1..120）只画 `[now - 窗口, now]` 内的点，`ChartPoints` 降级为「采样点上限」保护；`chartHistory` 存 `{t,v}`，图例/卡片标注「最近 N 分钟」。深色默认背景为纯黑 `#000000`（`WebUiConfig.Bg`、`WebThemePalette.Palette.Bg`、`WebPageContent` 的 `:root`/`UI_DEFAULTS` 三处必须一致），次要文字 `#a1a1aa`（纯黑上对比度 8.19:1，旧的 `#71717a` 只有 4.35:1 不达标）。
 
