@@ -26,11 +26,13 @@ namespace LiteMonitor.src.Core
         /// </summary>
         public bool FollowDesktopTheme { get; set; } = false;
         public string Accent { get; set; } = "#10b981";
-        public string Bg { get; set; } = "#09090b";
+        // 深色主题默认纯黑背景（#000000），卡片/边框沿用原有层次色，保证与纯黑背景仍可区分；
+        // 次要文字从 #71717a 提亮到 #a1a1aa，确保在 #000000 / #141417 上满足 WCAG 正文 4.5:1。
+        public string Bg { get; set; } = "#000000";
         public string Card { get; set; } = "#141417";
         public string Border { get; set; } = "#27272a";
         public string TextMain { get; set; } = "#f4f4f5";
-        public string TextSub { get; set; } = "#71717a";
+        public string TextSub { get; set; } = "#a1a1aa";
         public int Radius { get; set; } = 16;             // 0-24
         public string Density { get; set; } = "normal";   // normal | compact
         public int Columns { get; set; } = 0;             // 0 = 自动，1-4
@@ -52,7 +54,9 @@ namespace LiteMonitor.src.Core
         // （如 CPU -> ["CPU.Load","CPU.Power","CPU.Clock","CPU.Temp"]）。
         // 空 = 沿用旧行为（只画该组核心指标的负载一条线）。
         public Dictionary<string, List<string>> ChartMetrics { get; set; } = new Dictionary<string, List<string>>();
-        // 曲线数据点数（网页端自行累积），8..240。
+        // 历史曲线时间窗口（分钟），网页端只画 [now - ChartWindowMinutes, now] 内的点，1..120。
+        public int ChartWindowMinutes { get; set; } = 5;
+        // 曲线采样点上限（网页端自行累积），8..240；只作点数上限保护，不决定时间跨度。
         public int ChartPoints { get; set; } = 60;
         public List<string> HiddenItems { get; set; } = new List<string>();
         public List<string> ItemOrder { get; set; } = new List<string>();
@@ -98,11 +102,11 @@ namespace LiteMonitor.src.Core
             Density = string.Equals(Density, "compact", StringComparison.OrdinalIgnoreCase) ? "compact" : "normal";
 
             Accent = NormalizeColor(Accent, "#10b981");
-            Bg = NormalizeColor(Bg, "#09090b");
+            Bg = NormalizeColor(Bg, "#000000");
             Card = NormalizeColor(Card, "#141417");
             Border = NormalizeColor(Border, "#27272a");
             TextMain = NormalizeColor(TextMain, "#f4f4f5");
-            TextSub = NormalizeColor(TextSub, "#71717a");
+            TextSub = NormalizeColor(TextSub, "#a1a1aa");
 
             Radius = Math.Clamp(Radius, 0, 24);
             Columns = Math.Clamp(Columns, 0, 4);
@@ -129,8 +133,9 @@ namespace LiteMonitor.src.Core
             CardSpans = SanitizeCardSpans(CardSpans);
 
             // ====== 折线图 ======
-            // 每张卡片最多 6 条曲线（再多图例放不下、线也分不清）；点数 8..240。
+            // 每张卡片最多 6 条曲线（再多图例放不下、线也分不清）；时间窗口 1..120 分钟；点数 8..240。
             ChartMetrics = SanitizeChartMetrics(ChartMetrics);
+            ChartWindowMinutes = Math.Clamp(ChartWindowMinutes, 1, 120);
             ChartPoints = Math.Clamp(ChartPoints, 8, 240);
 
             HiddenItems = SanitizeKeys(HiddenItems);

@@ -15,11 +15,12 @@ namespace LiteMonitor.src.Core
         /// <summary>网页端会用到的一组颜色，键名与前端 CSS 变量一一对应。</summary>
         public sealed class Palette
         {
-            public string Bg { get; set; } = "#09090b";
+            // 深色分支默认值必须与 WebUiConfig 保持一致（#000000 背景），避免设置页重置后又回到旧的近黑色。
+            public string Bg { get; set; } = "#000000";
             public string Card { get; set; } = "#141417";
             public string Border { get; set; } = "#27272a";
             public string TextMain { get; set; } = "#f4f4f5";
-            public string TextSub { get; set; } = "#71717a";
+            public string TextSub { get; set; } = "#a1a1aa";
             public string Accent { get; set; } = "#10b981";
             public string Warn { get; set; } = "#f59e0b";
             public string Crit { get; set; } = "#ef4444";

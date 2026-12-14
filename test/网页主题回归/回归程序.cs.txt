@@ -95,7 +95,7 @@ namespace 网页主题回归
             // 0.2126R + 0.7152G + 0.0722B
             double grey = (0.2126 * 128 + 0.7152 * 128 + 0.0722 * 128) / 255.0;
             CheckEqD("luminance 中性灰", WebThemePalette.Luminance("#808080"), grey);
-            Check("深色背景判为非浅色", WebThemePalette.Luminance("#09090b") < 0.55);
+            Check("深色背景判为非浅色", WebThemePalette.Luminance("#000000") < 0.55);
             Check("白背景判为浅色", WebThemePalette.Luminance("#ffffff") > 0.55);
         }
 
@@ -166,14 +166,15 @@ namespace 网页主题回归
         private static void TestBuildNull()
         {
             var p = WebThemePalette.Build((ColorConfig?)null);
-            CheckEq("build(null cfg) bg 回落默认", p.Bg, "#09090b");
+            CheckEq("build(null cfg) bg 回落默认纯黑", p.Bg, "#000000");
             CheckEq("build(null cfg) card 回落默认", p.Card, "#141417");
             CheckEq("build(null cfg) border 回落默认", p.Border, "#27272a");
             CheckEq("build(null cfg) accent 回落默认", p.Accent, "#10b981");
+            CheckEq("build(null cfg) 次要文字默认", p.TextSub, "#a1a1aa");
             Check("build(null cfg) 判为非浅色", !p.IsLight);
 
             var t = WebThemePalette.Build((Theme?)null);
-            CheckEq("build(null theme) bg 回落默认", t.Bg, "#09090b");
+            CheckEq("build(null theme) bg 回落默认纯黑", t.Bg, "#000000");
         }
 
         private static void TestInvalidColors()
@@ -185,14 +186,14 @@ namespace 网页主题回归
                 ValueSafe = "#GGGGGG"
             };
             var p = WebThemePalette.Build(cfg);
-            CheckEq("非法 bg 回落网页默认", p.Bg, "#09090b");
+            CheckEq("非法 bg 回落网页默认纯黑", p.Bg, "#000000");
             CheckEq("空 textMain 回落默认", p.TextMain, "#f4f4f5");
             CheckEq("非法 accent 回落默认", p.Accent, "#10b981");
             // 卡片与边框是按「已解析的 bg」推导出来的，不是固定默认值：
-            // bg 回落到 #09090b 后，Card = Blend(bg, 0.12) 得到 #272728。
-            CheckEq("非法 bg 时卡片按回落背景推导", p.Card, "#272728");
-            // Border = Blend(bg, 0.28)：9 + (255-9)*0.28 = 77.88 → 0x4e
-            CheckEq("非法 bg 时边框按回落背景推导", p.Border, "#4e4e4f");
+            // bg 回落到 #000000 后，Card = Blend(bg, 0.12) 得到 #1f1f1f。
+            CheckEq("非法 bg 时卡片按回落背景推导", p.Card, "#1f1f1f");
+            // Border = Blend(bg, 0.28)：0 + 255*0.28 = 71.4 → 0x47
+            CheckEq("非法 bg 时边框按回落背景推导", p.Border, "#474747");
             Check("非法颜色绝不透传坏值", !p.Bg.Contains("not"));
         }
 
@@ -221,7 +222,7 @@ namespace 网页主题回归
             CheckEq("css 自定义 crit", cv[7].Value, "#ff0000");
 
             var nullVars = WebThemePalette.ToCssVars(null!);
-            Check("css 传 null 仍返回 8 项默认", nullVars.Count == 8 && nullVars[0].Value == "#09090b");
+            Check("css 传 null 仍返回 8 项默认", nullVars.Count == 8 && nullVars[0].Value == "#000000");
         }
 
         /// <summary>卡片网格字段：行列夹取、跨度串校验与清洗。</summary>
@@ -268,7 +269,17 @@ namespace 网页主题回归
         {
             var cfg = new WebUiConfig();
             Check("默认 ChartPoints=60", cfg.ChartPoints == 60);
+            Check("默认 ChartWindowMinutes=5", cfg.ChartWindowMinutes == 5, cfg.ChartWindowMinutes.ToString());
             Check("默认曲线表为空", cfg.ChartMetrics.Count == 0);
+
+            var w1 = new WebUiConfig { ChartWindowMinutes = 999 };
+            Check("时间窗口上界清洗成功", w1.Normalize(out _));
+            Check("ChartWindowMinutes 夹到 120", w1.ChartWindowMinutes == 120, w1.ChartWindowMinutes.ToString());
+            var w2 = new WebUiConfig { ChartWindowMinutes = 0 };
+            Check("时间窗口下界清洗成功", w2.Normalize(out _));
+            Check("ChartWindowMinutes 夹到 1", w2.ChartWindowMinutes == 1, w2.ChartWindowMinutes.ToString());
+            var w3 = new WebUiConfig { ChartWindowMinutes = 15 };
+            Check("时间窗口合法值保留", w3.Normalize(out _) && w3.ChartWindowMinutes == 15, w3.ChartWindowMinutes.ToString());
 
             var c1 = new WebUiConfig { ChartPoints = 999 };
             Check("点数上界清洗成功", c1.Normalize(out _));

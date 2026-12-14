@@ -31,11 +31,11 @@ namespace LiteMonitor.src.WebServer
     <title>LiteMonitor WebServer</title>
     <style>
         :root {
-            --bg: #09090b;
+            --bg: #000000;
             --card: #141417;
             --border: #27272a;
             --text-main: #f4f4f5;
-            --text-sub: #71717a;
+            --text-sub: #a1a1aa;
             --radius: 16px;
             
             /* 基础三色 */
@@ -158,25 +158,35 @@ namespace LiteMonitor.src.WebServer
             display: flex; flex-direction: column; align-items: center;
             flex-shrink: 0;
         }
-        .ring-svg { transform: rotate(-90deg); width: 100%; height: 100%; }
+        /* 圆环路径本身从 12 点方向开始顺时针画，不能再旋转 -90deg（旧代码多转一次把起点挪到 9 点，
+           导致填充弧既从错误位置开始、看起来比例也不对）。 */
+        .ring-svg { width: 100%; height: 100%; }
         .ring-bg { fill: none; stroke: #27272a; stroke-width: 3.5; }
         
         .ring-val { 
             fill: none; stroke: var(--item-color, var(--c-0)); 
             stroke-width: 3.5; stroke-linecap: round; 
-            transition: stroke-dasharray var(--t-ring, 0.6s) ease; 
+            transition: stroke-dasharray var(--t-ring, 0.6s) ease;
         }
+        /* 0%（空环）与 100%（整环）时圆角线帽会在起点留下圆点/凸起，改用平头；其余比例保留圆角 */
+        .ring-val.is-zero, .ring-val.is-full { stroke-linecap: butt; }
         .ring-data { 
-            position: absolute; inset: 0; 
+            position: absolute; inset: 0; padding: 0 6px; box-sizing: border-box;
             display: flex; flex-direction: column; justify-content: center; align-items: center; 
+            min-width: 0;
         }
         .rd-name { 
             font-size: 0.9rem; color: var(--text-sub); margin-top: 8px; 
             font-weight: 600; letter-spacing: 1px;
             text-align: center;
         }
-        .rd-val { font-size: 2.2rem; font-weight: 800; line-height: 1; margin-top: 10px;}
-        .rd-unit { font-size: 1rem; color: var(--text-sub); margin-top: 2px; }
+        /* 大数值（13.8 GB / 999 %）不换行、不溢出：基线 2.2rem，JS fitRingValue() 再按实际宽度收缩 */
+        .rd-val {
+            font-size: 2.2rem; font-weight: 800; line-height: 1; margin-top: 10px;
+            white-space: nowrap; max-width: 100%; text-align: center;
+            letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+        }
+        .rd-unit { font-size: 1rem; color: var(--text-sub); margin-top: 2px; white-space: nowrap; max-width: 100%; }
 
         .detail-list { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
         .d-row { display: flex; flex-direction: column; gap: 4px; }
@@ -248,6 +258,8 @@ namespace LiteMonitor.src.WebServer
         .chart-cap {
             position: absolute; left: 0; right: 0; bottom: 6px; text-align: center;
             font-size: .72rem; color: var(--text-sub); letter-spacing: .5px;
+            /* 底部说明行同时承担「指标名 · 最近 N 分钟」窗口标注：单行、超出用省略号，不换行 */
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px;
         }
         .layout-chart .detail-list { flex: 1; min-width: 0; gap: 12px; justify-content: center; }
         /* 曲线图样式下指标行是「标签 + 细下划线 + 数值」 */
@@ -491,10 +503,11 @@ namespace LiteMonitor.src.WebServer
                 <div class='item-list' id='ui-span-list' style='max-height:120px;'></div>
 
                 <h4>卡片曲线 / Card curves</h4>
-                <div class='p-row'><label>曲线点数 / Points</label><input type='range' id='ui-chart-points' min='8' max='240' step='4'></div>
+                <div class='p-row'><label>时间窗口 / Time window</label><select id='ui-chart-window'><option value='1'>最近 1 分钟 / 1 min</option><option value='5'>最近 5 分钟 / 5 min</option><option value='15'>最近 15 分钟 / 15 min</option><option value='30'>最近 30 分钟 / 30 min</option></select></div>
+                <div class='p-row'><label>采样点上限 / Max points</label><input type='range' id='ui-chart-points' min='8' max='240' step='4'></div>
                 <div class='p-row'><label>编辑卡片 / Card</label><select id='ui-chart-card' style='max-width:180px;'></select></div>
                 <div class='item-list' id='ui-chart-metrics' style='max-height:180px;'></div>
-                <div class='p-row' style='font-size:0.75rem;color:var(--text-sub);display:block;'>各条曲线量纲不同（%、GHz、W、°C），图里按各自历史峰值归一到相对比例，图例标注「相对比例」。不勾选任何曲线时沿用旧行为：只画该卡片的核心负载一条线。</div>
+                <div class='p-row' style='font-size:0.75rem;color:var(--text-sub);display:block;'>曲线只显示「最近 N 分钟」内的时间窗口数据（默认 5 分钟，可调），窗口随时间自然左移；采样点上限只用于限制内存里的点数。各条曲线量纲不同（%、GHz、W、°C），图里按各自历史峰值归一到相对比例，图例标注「相对比例」。不勾选任何曲线时沿用旧行为：只画该卡片的核心负载一条线。</div>
 
                 <h4>显示项 / Items</h4>
                 <div class='item-list' id='ui-item-list'></div>
@@ -534,16 +547,17 @@ namespace LiteMonitor.src.WebServer
         let reconnectTimer = null;
         
         // ===== 网页自定义 =====
+        // 注意：深色默认值必须与 WebUiConfig / WebThemePalette 保持一致（纯黑背景、提亮的次要文字）。
         const UI_DEFAULTS = {
-            theme: 'dark', accent: '#10b981', bg: '#09090b', card: '#141417',
-            border: '#27272a', textMain: '#f4f4f5', textSub: '#71717a',
+            theme: 'dark', accent: '#10b981', bg: '#000000', card: '#141417',
+            border: '#27272a', textMain: '#f4f4f5', textSub: '#a1a1aa',
             radius: 16, density: 'normal', columns: 0, fontScale: 100,
             cardStyle: 'classic', followDesktopTheme: false,
             showGroupTitle: true, hiddenItems: [], itemOrder: [], customCss: '', customHtml: '',
             // 卡片网格（与 WebUiConfig 同名同义）：autoFit 默认开，行列 0 = 自动
             autoFit: true, gridCols: 0, gridRows: 0, cardSpans: {},
-            // 折线图：每卡曲线键列表（空 = 旧行为，只画核心负载一条线）、点数
-            chartMetrics: {}, chartPoints: 60
+            // 折线图：每卡曲线键列表（空 = 旧行为，只画核心负载一条线）、时间窗口（分钟）与采样点上限
+            chartMetrics: {}, chartWindowMinutes: 5, chartPoints: 60
         };
         const LIGHT_PRESET = {
             accent: '#059669', bg: '#f4f4f5', card: '#ffffff', border: '#d4d4d8',
@@ -748,6 +762,7 @@ namespace LiteMonitor.src.WebServer
             }
 
             clampAllCardSpans();
+            refitRings();
         }
 
         // 解析 形如 2x1 的跨度串（先列后行）→ {c:2, r:1}；非法值按 1x1
@@ -777,6 +792,14 @@ namespace LiteMonitor.src.WebServer
 
         function clampAllCardSpans() {
             for (const gid in cards) applyCardSpan(gid);
+        }
+
+        // 视口/字号变化后，已存在卡片的圆环数值要重新按新宽度收缩
+        function refitRings() {
+            for (const gid in cards) {
+                const c = cards[gid];
+                if (c && c.core) fitRingValue(c.core.v, c.core.wrap);
+            }
         }
 
         // 视口尺寸变化（旋屏、拖动窗口）要重算：只在尺寸真的变了才跑，避免布局抖动
@@ -881,6 +904,7 @@ namespace LiteMonitor.src.WebServer
             document.getElementById('ui-auto-fit').checked = d.autoFit !== false;
             document.getElementById('ui-grid-cols').value = String(d.gridCols || 0);
             document.getElementById('ui-grid-rows').value = String(d.gridRows || 0);
+            document.getElementById('ui-chart-window').value = String(chartWindowMinutesOf(d));
             document.getElementById('ui-chart-points').value = String(d.chartPoints || 60);
             buildSpanCardList();
             buildSpanList();
@@ -1100,8 +1124,9 @@ namespace LiteMonitor.src.WebServer
                 gridCols: parseInt(document.getElementById('ui-grid-cols').value, 10) || 0,
                 gridRows: parseInt(document.getElementById('ui-grid-rows').value, 10) || 0,
                 cardSpans: Object.assign({}, uiDraft.cardSpans || {}),
-                // 曲线：每卡指标列表 + 点数
+                // 曲线：每卡指标列表 + 时间窗口（分钟）+ 采样点上限
                 chartMetrics: Object.assign({}, uiDraft.chartMetrics || {}),
+                chartWindowMinutes: Math.min(120, Math.max(1, parseInt(document.getElementById('ui-chart-window').value, 10) || 5)),
                 chartPoints: parseInt(document.getElementById('ui-chart-points').value, 10) || 60
             });
         }
@@ -1389,25 +1414,92 @@ namespace LiteMonitor.src.WebServer
             }
         }
 
+        // 圆环中心大数值自适应字号：默认 2.2rem（手机 1.5rem），文字太宽时按比例缩小，
+        // 保证 100%~999% 与 GB/MB 等长数值在 130px 圆环内不换行、不溢出。
+        // 只在「文字 / 容器宽度 / 根字号」变化时重算，避免每帧都清内联字号触发布局抖动。
+        let ringMeasureCtx = null;
+
+        function fitRingValue(vEl, wrapEl) {
+            if (!vEl || !wrapEl || !vEl.innerText) return;
+            const rootPx = getComputedStyle(document.documentElement).fontSize || '';
+            const key = vEl.innerText + '|' + wrapEl.clientWidth + '|' + rootPx;
+            if (vEl._fitKey === key) return;
+            vEl._fitKey = key;
+            // 先清掉上一次的内联字号，量出 CSS 定义的基准字号
+            vEl.style.fontSize = '';
+            const cs = getComputedStyle(vEl);
+            const basePx = parseFloat(cs.fontSize) || 30;
+            if (!ringMeasureCtx) ringMeasureCtx = document.createElement('canvas').getContext('2d');
+            if (!ringMeasureCtx) return;
+            ringMeasureCtx.font = cs.fontWeight + ' ' + basePx + 'px ' + cs.fontFamily;
+            const textW = ringMeasureCtx.measureText(vEl.innerText).width;
+            // 圆环内径约 88%，左右各留一点边距
+            const avail = Math.max(20, wrapEl.clientWidth - Math.max(18, wrapEl.clientWidth * 0.2));
+            if (textW > avail) {
+                const fitted = Math.max(10, basePx * avail / textW);
+                vEl.style.fontSize = fitted.toFixed(2) + 'px';
+            }
+        }
+
         // ===== 历史曲线（#626 卡片样式）=====
-        // 只在 chart 样式下用：随每次推送往每个核心指标追加一个点，按固定长度滑动。
-        // 关键：曲线只画「负载/使用率」这一条核心指标，其余指标仍在右侧列成行，与 #626 一致。
-        // 点数由 webui.chartPoints 决定（8..240，默认 60），后端不再固定 40 点。
+        // 只在 chart 样式下用：随每次推送往每个核心指标追加一个「带时间戳」的点。
+        // 曲线按时间窗口裁剪：只显示 [now - chartWindowMinutes, now] 内的点，窗口边界滚动时曲线自然左移；
+        // 时间窗口是绝对时间（分钟），刷新率变化时语义不变。
+        // chartPoints 只作采样点上限保护（8..240，默认 60），防止长时间高刷新率下内存无限增长。
+        const CHART_MIN_WINDOW_MIN = 1, CHART_MAX_WINDOW_MIN = 120;
+
         function chartPointCount() {
             const n = parseInt((webui && webui.chartPoints), 10);
             return (isFinite(n) && n >= 8 && n <= 240) ? n : 60;
         }
 
-        // 历史按「指标键 k」分桶：一图多线时每条线各一份历史，互不干扰。
-        const chartHistory = {};   // metricKey -> number[]
+        // 时间窗口（分钟）：1..120，默认 5；显式传入 cfg 供面板草稿使用
+        function chartWindowMinutesOf(cfg) {
+            const n = parseInt((cfg && cfg.chartWindowMinutes), 10);
+            return (isFinite(n) && n >= CHART_MIN_WINDOW_MIN && n <= CHART_MAX_WINDOW_MIN) ? n : 5;
+        }
+        function chartWindowMinutes() { return chartWindowMinutesOf(webui); }
+        function chartWindowMs() { return chartWindowMinutes() * 60000; }
+        function chartWindowLabel() { return '最近 ' + chartWindowMinutes() + ' 分钟'; }
 
-        function pushChartPoint(key, value) {
+        // 历史按「指标键 k」分桶：一图多线时每条线各一份历史，互不干扰。
+        // 每个点带绝对时间戳 t（毫秒）：{ t, v }，窗口语义因此与刷新率无关。
+        const chartHistory = {};   // metricKey -> [{ t, v }]
+
+        function pushChartPoint(key, value, now) {
             if (!key || typeof value !== 'number' || !isFinite(value)) return;
             let arr = chartHistory[key];
             if (!arr) { arr = chartHistory[key] = []; }
-            arr.push(value);
+            const t = (typeof now === 'number' && isFinite(now)) ? now : Date.now();
+            arr.push({ t: t, v: value });
+            // 采样点上限保护：超过 chartPoints 就丢掉最老的
             const max = chartPointCount();
             if (arr.length > max) arr.splice(0, arr.length - max);
+            // 时间窗口裁剪：丢掉窗口起点之前的点（绝对时间戳，不受刷新率影响）
+            const cutoff = t - chartWindowMs();
+            let drop = 0;
+            while (drop < arr.length && arr[drop].t < cutoff) drop++;
+            if (drop > 0) arr.splice(0, drop);
+        }
+
+        // 取某条曲线在当前时间窗口 [now - window, now] 内的点（副本，不破坏历史）
+        function chartPointsInWindow(key, now) {
+            const arr = chartHistory[key] || [];
+            const cutoff = now - chartWindowMs();
+            const out = [];
+            for (let i = 0; i < arr.length; i++) {
+                const p = arr[i];
+                if (p && p.t >= cutoff && p.t <= now) out.push(p);
+            }
+            return out;
+        }
+
+        // 时间戳 → 绘图区横坐标：窗口左边界是 x=0，右边界（now）是 x=CHART_W，窗口滚动时曲线自然左移
+        function chartX(t, now) {
+            const win = chartWindowMs();
+            if (!win || !isFinite(t)) return 0;
+            const r = (t - (now - win)) / win;
+            return Math.min(1, Math.max(0, r)) * CHART_W;
         }
 
         // 多线配色：按序号循环取，颜色全部来自 CSS 变量，跟随主题/强调色自动变化
@@ -1429,9 +1521,11 @@ namespace LiteMonitor.src.WebServer
         const CHART_W = 100, CHART_H = 40;
 
         // 单序列（旧行为，保留给「没配置 chartMetrics」的卡片）：
-        // 数值按 0..100 的固定刻度画，与 #626 一致。
-        function buildChartSvg(values, sts) {
-            const arr = (values && values.length) ? values : [];
+        // 数值按 0..100 的固定刻度画，与 #626 一致；横坐标按时间窗口定位（窗口左边界 0，右边 now = CHART_W）。
+        // points 为 [{t, v}]（带时间戳）；为兼容旧调用也接受纯数字数组（此时退回按序号均分）。
+        function buildChartSvg(points, sts, now) {
+            const arr = (points && points.length) ? points : [];
+            now = (typeof now === 'number' && isFinite(now)) ? now : Date.now();
             // 注意：整页在 C# 逐字字符串里，这里只能用单引号，双引号会把外层字符串截断
             if (arr.length < 2) {
                 // 点数不够时画一条平线占位，避免卡片高度跳动
@@ -1439,14 +1533,19 @@ namespace LiteMonitor.src.WebServer
                     '<line x1=\'0\' y1=\'' + (CHART_H - 2) + '\' x2=\'' + CHART_W + '\' y2=\'' + (CHART_H - 2) +
                     '\' stroke=\'currentColor\' stroke-opacity=\'.25\' stroke-width=\'1\' vector-effect=\'non-scaling-stroke\'/></svg>';
             }
+            const timed = typeof arr[0] === 'object' && arr[0] !== null;
             const stepX = CHART_W / (arr.length - 1);
             let pts = '';
+            let firstX = CHART_W, lastX = 0;
             for (let i = 0; i < arr.length; i++) {
-                const v = Math.min(Math.max(arr[i], 0), 100);
+                const raw = timed ? arr[i].v : arr[i];
+                const v = Math.min(Math.max(raw, 0), 100);
                 const y = CHART_H - (v / 100) * (CHART_H - 2) - 1;
-                pts += (i ? ' ' : '') + (i * stepX).toFixed(2) + ',' + y.toFixed(2);
+                const x = timed ? chartX(arr[i].t, now) : i * stepX;
+                firstX = Math.min(firstX, x); lastX = Math.max(lastX, x);
+                pts += (i ? ' ' : '') + x.toFixed(2) + ',' + y.toFixed(2);
             }
-            const fill = '0,' + CHART_H + ' ' + pts + ' ' + CHART_W + ',' + CHART_H;
+            const fill = firstX.toFixed(2) + ',' + CHART_H + ' ' + pts + ' ' + lastX.toFixed(2) + ',' + CHART_H;
             const cls = sts === 2 ? 'chart-line is-2' : (sts === 1 ? 'chart-line is-1' : 'chart-line');
             return '<svg class=\'chart-svg\' viewBox=\'0 0 ' + CHART_W + ' ' + CHART_H + '\' preserveAspectRatio=\'none\'>' +
                 '<polygon class=\'chart-fill\' points=\'' + fill + '\'/>' +
@@ -1462,7 +1561,12 @@ namespace LiteMonitor.src.WebServer
         // 所以每条线各自除以「该系列自己的历史最大值」归一到 [0,1] 再画，
         // 图例里标注「相对比例」提示用户这不是绝对值；右侧指标行仍然给出每个指标的真实数值与单位。
         // 最大值最小取 1，避免全 0 的系列除零后画出 NaN 坐标。
-        function buildChartSvgMulti(seriesList, opts) {
+        // seriesList: [{ key, label, color, values }]，values 现在是 [{t, v}]（带时间戳，已按窗口裁剪）。
+        // 所有系列共用同一个绝对时间横轴：x = chartX(t, now)，窗口滚动时整条曲线自然左移；
+        // 不同时刻开始记录的系列（如刚启用的指标）只在自己的点存在的区间内有线，不会把旧点强行摊满全宽。
+        function buildChartSvgMulti(seriesList, opts, now) {
+            opts = opts || {};
+            now = (typeof now === 'number' && isFinite(now)) ? now : ((opts && typeof opts.now === 'number') ? opts.now : Date.now());
             const list = (seriesList || []).filter(s => s && s.values && s.values.length >= 2);
             if (!list.length) {
                 // 点数不够时画一条平线占位，避免卡片高度跳动
@@ -1471,26 +1575,30 @@ namespace LiteMonitor.src.WebServer
                     '\' stroke=\'currentColor\' stroke-opacity=\'.25\' stroke-width=\'1\' vector-effect=\'non-scaling-stroke\'/></svg>';
             }
 
-            // 所有系列用同一个横轴长度，短的那条按自己的点数摊开
             let svg = '<svg class=\'chart-svg\' viewBox=\'0 0 ' + CHART_W + ' ' + CHART_H + '\' preserveAspectRatio=\'none\'>';
             for (let si = 0; si < list.length; si++) {
                 const s = list[si];
                 const arr = s.values;
-                const stepX = CHART_W / (arr.length - 1);
                 let peak = 1;
                 for (let i = 0; i < arr.length; i++) {
-                    if (isFinite(arr[i]) && arr[i] > peak) peak = arr[i];
+                    const pv = (typeof arr[i] === 'object' && arr[i] !== null) ? arr[i].v : arr[i];
+                    if (isFinite(pv) && pv > peak) peak = pv;
                 }
                 let pts = '';
+                let firstX = CHART_W, lastX = 0;
                 for (let i = 0; i < arr.length; i++) {
-                    const raw = isFinite(arr[i]) ? arr[i] : 0;
-                    const v = Math.min(Math.max(raw / peak, 0), 1);
+                    const timed = typeof arr[i] === 'object' && arr[i] !== null;
+                    const raw = timed ? arr[i].v : arr[i];
+                    const unsafe = isFinite(raw) ? raw : 0;
+                    const v = Math.min(Math.max(unsafe / peak, 0), 1);
                     const y = CHART_H - v * (CHART_H - 2) - 1;
-                    pts += (i ? ' ' : '') + (i * stepX).toFixed(2) + ',' + y.toFixed(2);
+                    const x = timed ? chartX(arr[i].t, now) : (i * (CHART_W / (arr.length - 1)));
+                    firstX = Math.min(firstX, x); lastX = Math.max(lastX, x);
+                    pts += (i ? ' ' : '') + x.toFixed(2) + ',' + y.toFixed(2);
                 }
                 // 只有第一条保留面积填充，其余只描线 —— 多条填充会互相盖住，颜色也糊成一片
                 if (si === 0) {
-                    const fill = '0,' + CHART_H + ' ' + pts + ' ' + CHART_W + ',' + CHART_H;
+                    const fill = firstX.toFixed(2) + ',' + CHART_H + ' ' + pts + ' ' + lastX.toFixed(2) + ',' + CHART_H;
                     svg += '<polygon class=\'chart-fill\' points=\'' + fill + '\' style=\'fill:' + s.color + '\'/>';
                 }
                 svg += '<polyline class=\'chart-line\' points=\'' + pts + '\' style=\'stroke:' + s.color + '\'' +
@@ -1506,7 +1614,7 @@ namespace LiteMonitor.src.WebServer
         // 返回图例实际占用的高度（px），updateChart 用它把绘图区往下推。
         // 卡片里的图很窄（桌面 1400x900 时约 146px），4 条一行放不下，所以允许换行，
         // 按实测高度让位——写死一个偏移量的话窄图会压住曲线峰顶。
-        function updateChartLegend(boxEl, list) {
+        function updateChartLegend(boxEl, list, winLabel) {
             if (!boxEl) return 0;
             let el = boxEl.querySelector('.chart-legend');
             const items = (list || []).filter(s => s && s.label);
@@ -1522,6 +1630,7 @@ namespace LiteMonitor.src.WebServer
             }
             if (items.length > 4) html += '<span><em>+' + (items.length - 4) + '</em></span>';
             html += '<span><em>相对比例</em></span>';
+            if (winLabel) html += '<span><em>' + winLabel + '</em></span>';
             if (el.innerHTML !== html) {
                 el.innerHTML = html;
                 // 内容变了才量一次高度（offsetHeight 会触发重排，不能每帧都读）
@@ -1538,7 +1647,7 @@ namespace LiteMonitor.src.WebServer
                     '<div class=\'chart-plot\' id=\'cp-' + gid + '\' style=\'position:absolute;inset:8px 8px 22px;\'>' +
                         buildChartSvg([], 0) +
                     '</div>' +
-                    '<div class=\'chart-cap\' id=\'cc-' + gid + '\'>' + (grp.core ? grp.core.n : '') + '</div>' +
+                    '<div class=\'chart-cap\' id=\'cc-' + gid + '\' title=\'' + chartWindowLabel() + '\'>' + (grp.core ? grp.core.n : '') + ' · ' + chartWindowLabel() + '</div>' +
                 '</div>' +
                 '<div class=\'detail-list\' id=\'list-' + gid + '\'></div>' +
             '</div>';
@@ -1551,7 +1660,9 @@ namespace LiteMonitor.src.WebServer
             const plot = document.getElementById('cp-' + gid);
             if (!plot) return;
 
+            const now = Date.now();
             const metrics = chartMetricsOf(gid);
+            const winLabel = chartWindowLabel();
             let svg;
             let capText;
             let lastSeries = [];   // 本次实际画出的曲线列表，供 updateChartLegend 渲染图例
@@ -1572,36 +1683,41 @@ namespace LiteMonitor.src.WebServer
                     // 但它的真实数值仍可画曲线，所以退回解析 v（去掉单位的数字部分）
                     let num = (isFinite(val) && val >= 0) ? val : parseFloat(String(item.v).replace(/[^0-9.\-]/g, ''));
                     if (!isFinite(num)) continue;
-                    pushChartPoint(key, num);
+                    pushChartPoint(key, num, now);
                     series.push({
                         key: key,
                         label: item.n || key,
                         color: seriesColor(item, series.length, metrics.length),
-                        values: chartHistory[key] || []
+                        values: chartPointsInWindow(key, now)
                     });
                 }
                 lastSeries = series;
-                svg = buildChartSvgMulti(series, {});
+                svg = buildChartSvgMulti(series, {}, now);
                 capText = series.length ? series.map(s => s.label).join(' / ') : (core ? core.n : '');
-                // 图里已经有图例时，底部说明行只留一个极简提示，避免与图例重复
+                // 图里已经有图例时，底部说明行只留一个极简提示，避免与图例重复（窗口标注仍保留）
                 if (series.length >= 2) capText = '相对比例 / relative';
             } else {
                 // 旧行为（向后兼容）：只画核心负载一条线，0..100 固定刻度
-                if (!core) { svg = buildChartSvg([], 0); }
+                if (!core) { svg = buildChartSvg([], 0, now); }
                 else {
-                    pushChartPoint(core.k, core.pct);
-                    svg = buildChartSvg(chartHistory[core.k] || [], core.sts);
+                    pushChartPoint(core.k, core.pct, now);
+                    svg = buildChartSvg(chartPointsInWindow(core.k, now), core.sts, now);
                 }
                 capText = core ? core.n : '';
             }
+            // 所有曲线卡片都标注时间窗口，用户一眼看出曲线代表「最近 N 分钟」
+            capText = capText ? (capText + ' · ' + winLabel) : winLabel;
 
             // 多线时把绘图区整体下移「图例实测高度 + 4px」，图例挂在 chart-box 顶部，两者不重叠
-            const legendH = updateChartLegend(document.getElementById('cb-' + gid), lastSeries);
+            const legendH = updateChartLegend(document.getElementById('cb-' + gid), lastSeries, winLabel);
             const plotTop = legendH > 0 ? legendH + 'px' : '';
             if (plot.style.top !== plotTop) plot.style.top = plotTop;
             if (plot._last !== svg) { plot.innerHTML = svg; plot._last = svg; }
             const cap = document.getElementById('cc-' + gid);
-            if (cap && cap.innerText !== capText) cap.innerText = capText;
+            if (cap) {
+                if (cap.innerText !== capText) cap.innerText = capText;
+                if (cap.title !== winLabel) cap.title = winLabel;
+            }
         }
 
         function render(items, coreData) {
@@ -1667,8 +1783,8 @@ namespace LiteMonitor.src.WebServer
                             <div class='ring-container'>
                                 <div class='ring-wrap' id='rw-${gid}' style='opacity:${grp.core ? 1 : 0}'>
                                     <svg class='ring-svg' viewBox='0 0 36 36'>
-                                        <path class='ring-bg' d='M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831' />
-                                        <path class='ring-val' id='rp-${gid}' stroke-dasharray='0, 100' d='M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831' />
+                                        <path class='ring-bg' pathLength='100' d='M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831' />
+                                        <path class='ring-val' id='rp-${gid}' pathLength='100' stroke-dasharray='0 100' d='M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831' />
                                     </svg>
                                     <div class='ring-data'>
                                         <div class='rd-val' id='rv-${gid}'>--</div>
@@ -1786,8 +1902,15 @@ namespace LiteMonitor.src.WebServer
                         cObj.core.v.innerText = grp.core.v;
                         cObj.core.u.innerText = grp.core.u;
                         cObj.core.n.innerText = grp.core.n;
-                        let pct = Math.min(Math.max(grp.core.pct, 0), 100);
-                        cObj.core.p.setAttribute('stroke-dasharray', `${pct}, 100`);
+                        // 圆环填充比例必须由真实百分比驱动：0% 空环、100% 整环，线性对应。
+                        // 数值非法 / 无比例（pct = -1）按 0% 处理，避免把负数或 NaN 交给 SVG。
+                        // 路径带 pathLength='100'，dasharray 的两个值就是「占整环的百分比」。
+                        const rawPct = Number(grp.core.pct);
+                        const pct = (isFinite(rawPct) && rawPct > 0) ? Math.min(rawPct, 100) : 0;
+                        cObj.core.p.setAttribute('stroke-dasharray', `${pct.toFixed(2)} 100`);
+                        cObj.core.p.classList.toggle('is-zero', pct <= 0);
+                        cObj.core.p.classList.toggle('is-full', pct >= 100);
+                        fitRingValue(cObj.core.v, cObj.core.wrap);
                     }
 
                     grp.subs.forEach(item => {
