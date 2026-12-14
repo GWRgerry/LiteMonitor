@@ -76,6 +76,9 @@ namespace LiteMonitor.src.WebServer
             display: flex; align-items: center; 
             white-space: nowrap; 
         }
+        /* 浅色主题（跟随到浅色桌面主题或浅色预设）下，顶栏状态标签不能再用深色底，否则文字几乎看不见 */
+        body.theme-light .tag, body.theme-light .item-row button { background: var(--bg); border-color: var(--border); color: var(--text-main); }
+        body.theme-light .inp, body.theme-light .p-row select, body.theme-light .p-row input[type=color], body.theme-light .panel textarea { background: var(--bg); color: var(--text-main); }
         .tag b { color: var(--text-main); margin-right: 6px; opacity: 0.5; font-weight: normal; }
 
         /* --- Grid --- */
