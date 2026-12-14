@@ -369,7 +369,9 @@ namespace LiteMonitor.src.WebServer
 
         private void SendHttpResponse(NetworkStream stream, int code, string type, byte[] body, int len)
         {
-            string headers = $"HTTP/1.1 {code} OK\r\nContent-Type: {type}\r\nContent-Length: {len}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+            // 页面/配置接口一律不缓存：升级后浏览器必须重新拿到最新的整页（JS/CSS 全内联），
+            // 否则 WebSocket 只在推数据，旧页面会一直显示旧版（用户看到新版圆环/背景不生效多半是这个原因）。
+            string headers = $"HTTP/1.1 {code} OK\r\nContent-Type: {type}\r\nContent-Length: {len}\r\nCache-Control: no-store, no-cache, must-revalidate\r\nPragma: no-cache\r\nExpires: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
             byte[] hBytes = Encoding.UTF8.GetBytes(headers);
             stream.Write(hBytes, 0, hBytes.Length);
             if (len > 0) stream.Write(body, 0, len);

@@ -75,6 +75,20 @@ namespace LiteMonitor.src.Core
 
         public static WebUiConfig CreateDefault() => new WebUiConfig();
 
+        /// <summary>
+        /// 旧版默认色迁移：早期版本默认背景 #09090b、次要文字 #71717a（新版默认 #000000 / #a1a1aa）。
+        /// 老配置里会留着这两个旧默认值，而网页端「跟随桌面主题」只有值等于当前默认才视为「没改过」，
+        /// 于是升级后背景/次要文字仍停在旧色（用户反馈「网页还是旧样子」的根因之一）。
+        /// 加载时把它们当作未自定义迁移到新默认；用户手挑的其他颜色不动。
+        /// </summary>
+        public bool MigrateLegacyDefaults()
+        {
+            bool changed = false;
+            if (string.Equals(Bg, "#09090b", StringComparison.OrdinalIgnoreCase)) { Bg = "#000000"; changed = true; }
+            if (string.Equals(TextSub, "#71717a", StringComparison.OrdinalIgnoreCase)) { TextSub = "#a1a1aa"; changed = true; }
+            return changed;
+        }
+
         public WebUiConfig DeepClone()
         {
             try

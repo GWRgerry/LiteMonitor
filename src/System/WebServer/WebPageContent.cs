@@ -109,7 +109,30 @@ namespace LiteMonitor.src.WebServer
             flex: 1 1 auto; min-height: 0; max-width: none;
             grid-auto-rows: minmax(0, 1fr); overflow: hidden;
         }
-        html[data-grid='fit'] .card { padding: var(--card-pad, 16px); gap: 12px; min-height: 0; }
+        html[data-grid='fit'] .card { padding: var(--card-pad, 16px); gap: 10px; min-height: 0; }
+        html[data-grid='fit'] .card-head { font-size: 0.95rem; }
+        /* 一个屏幕装下所有卡片时，圆环按行高收缩（--ring-size 由 applyGrid 写入），避免固定 130px 圆环被卡片 height 裁切；
+           同时把明细行压紧，4 行指标的卡片在 150px 行高下也放得下。圆环下方的指标名在 fit 模式隐藏（卡头已有组名）。 */
+        html[data-grid='fit'] .ring-wrap { width: var(--ring-size, 130px); height: var(--ring-size, 130px); }
+        html[data-grid='fit'] .ring-container .rd-name { display: none; }
+        html[data-grid='fit'] .ring-wrap .rd-val { font-size: 1.5rem; }
+        html[data-grid='fit'] .ring-wrap .rd-unit { font-size: .8rem; }
+        html[data-grid='fit'] .detail-list { gap: 4px; overflow: hidden; }
+        html[data-grid='fit'] .d-cores { height: 18px; }
+        /* 4 列时卡片只有 ~275px 宽：圆环与明细之间 30px 间距太占地方，压到 12px，否则明细行会被挤成 3 行 */
+        html[data-grid='fit'] .layout-std { gap: 12px; }
+        html[data-grid='fit'] .ring-container { min-width: 0; }
+        html[data-grid='fit'] .detail-list .d-info { gap: 6px; }
+        html[data-grid='fit'] .detail-list .d-info > div { min-width: 0; white-space: nowrap; }
+        html[data-grid='fit'] .detail-list .d-lbl { white-space: nowrap; flex: 0 1 auto; min-width: 0; font-size: .78rem; }
+        html[data-grid='fit'] .detail-list .d-info { gap: 4px; }
+        html[data-grid='fit'] .d-row { gap: 1px; }
+        html[data-grid='fit'] .d-lbl { font-size: .8rem; }
+        html[data-grid='fit'] .d-val-box { font-size: 1.05rem; }
+        html[data-grid='fit'] .d-unit { font-size: .78rem; }
+        html[data-grid='fit'] .layout-big .big-val { font-size: 1.7rem; }
+        html[data-grid='fit'] .layout-big .big-lbl { font-size: .8rem; }
+        html[data-grid='fit'] .layout-big .big-unit { font-size: .8rem; }
         /* 自动铺满时卡片高度由行高决定，曲线框不能再用 150px 的下限，否则矮卡片会被撑破 */
         html[data-grid='fit'] .chart-box { min-height: 0; max-height: none; }
         html[data-grid='fit'] .layout-chart { min-height: 0; }
@@ -152,7 +175,7 @@ namespace LiteMonitor.src.WebServer
         .layout-std { display: flex; gap: 30px; align-items: center; }
         
         .ring-wrap { 
-            position: relative; width: 130px; height: 130px; flex-shrink: 0; 
+            position: relative; width: var(--ring-size, 130px); height: var(--ring-size, 130px); flex-shrink: 0; 
         }
         .ring-container {
             display: flex; flex-direction: column; align-items: center;
@@ -580,8 +603,14 @@ namespace LiteMonitor.src.WebServer
             // 判定「没动过」= 与内置默认值相同；用户自己挑过的颜色优先级更高，不会被主题覆盖。
             const follow = !!cfg.followDesktopTheme || cfg.theme === 'auto';
             if (follow && desktopTheme) {
-                const pick = (userValue, themeValue, dflt) =>
-                    (userValue && userValue.toLowerCase() !== dflt.toLowerCase()) ? userValue : themeValue;
+                // 旧版默认色（#09090b / #71717a）同样算「没改过」，老配置未迁移到位时也能跟随主题。
+                const LEGACY_DEFAULTS = { '#09090b': '#000000', '#71717a': '#a1a1aa' };
+                const pick = (userValue, themeValue, dflt) => {
+                    const uv = (userValue || '').toLowerCase();
+                    const legacy = LEGACY_DEFAULTS[uv];
+                    if (!uv || uv === dflt.toLowerCase() || (legacy && legacy === dflt.toLowerCase())) return themeValue;
+                    return userValue;
+                };
                 cfg.bg = pick(cfg.bg, desktopTheme.bg, UI_DEFAULTS.bg);
                 cfg.card = pick(cfg.card, desktopTheme.card, UI_DEFAULTS.card);
                 cfg.border = pick(cfg.border, desktopTheme.border, UI_DEFAULTS.border);
@@ -639,8 +668,10 @@ namespace LiteMonitor.src.WebServer
         const GRID_MIN_ROWS = 1, GRID_MAX_ROWS = 8;
         // 字号缩放区间：卡片被压得太狠时最多缩到 0.8，屏幕宽裕时最多放到 1.15
         const FIT_SCALE_MIN = 0.8, FIT_SCALE_MAX = 1.15;
-        // 自动铺满时每行允许压到的最低高度：再矮 chart 卡片就看不清了，宁可纵向滚动
-        const GRID_FIT_ROW_FLOOR = 150;
+        // 自动铺满时每个候选单元格允许压到的最低宽/高：fit 模式会同步压缩圆环/字号/明细行（见 CSS 的 data-grid='fit' 规则），
+        // 低于 260 宽会断行、低于 180 高圆环+明细放不下（fit 模式已压缩圆环/字号/行距）；再小宁可退回 fit-scroll 纵向滚动。
+        const GRID_FIT_COL_FLOOR = 260;
+        const GRID_FIT_ROW_FLOOR = 180;
 
         // 当前实际生效的行列（clampCardSpan 用它兜底，必须与写进 CSS 的值一致）
         let gridState = { cols: 1, rows: 1, autoFit: true, cardCount: -1 };
@@ -693,20 +724,52 @@ namespace LiteMonitor.src.WebServer
             return (lastItems || []).some(i => (i.gid || '') === 'DASH');
         }
 
-        // 按视口与卡片数算自动行列：先按最小列宽/行高算能放几列几行，容量不够时只加行、不加列。
-        // 为什么不加列：加列会让每列变窄（实测 1400x900 为凑容量会推成 5 列 205px），
-        // chart 布局是「左图 + 右指标行」，列宽低于 GRID_MIN_COL_W 后数值会断行、被裁切；
-        // 而加行只是让卡片变矮，行高触到 GRID_FIT_ROW_FLOOR 就停手，改由 fit-scroll 纵向滚动。
+        function gridGapFor(cols) { return cols > 4 ? 10 : (cols > 2 ? 14 : 20); }
+
+        // 按视口与卡片数在「所有能一屏放下的候选行列」里挑字号缩放最舒服的一组：
+        // 旧算法先定列数再一路加行（1400x900 会推成 3 列 4 行、卡片 153px），行高被压到圆环和明细行
+        // 都放不下（用户反馈的裁切）；同时卡片数因 CPU 传感器间歇缺失在 6/7 之间变化时行列会 3x4 <-> 3x3 抖动。
+        // 新算法枚举列数：每列实际宽 = (视口宽 - 列间 gap*(cols-1)) / cols，每行实际高同理；
+        // 只接受 cellW >= 260 且 cellH >= 210 的候选（否则内容必被裁），在多候选中取 min(cellW/420, cellH/300) 最大者；
+        // 并列时取列数少的（卡片更宽）。都不满足就退回 fit-scroll 纵向滚动（行高恢复 GRID_MIN_ROW_H 舒适值）。
         // fits=false 表示按舒适尺寸装不进一屏，此时不缩放字号、允许纵向滚动。
         function autoGrid(viewport, cardCount) {
             const w = viewport.w, h = viewport.h;
+            // 首帧卡片还没建好（cardCount=0）时按视口估一个舒适的卡片数，避免算法选成 1 列 1 行再大跳变。
+            const cells = Math.max(1, cardCount > 0 ? cardCount
+                : (gridState.cardCount > 0 ? gridState.cardCount
+                    : Math.ceil(viewport.w / 420) * Math.ceil(viewport.h / 300)));
+            const dashRows = hasDashCard() ? 1 : 0;
+            // 迟滞：卡片数因传感器瞬态（如 CPU 温度/负载间歇缺失）在 N/N+1 间跳动时，
+            // 只要上一轮的行列仍装得下且尺寸达标就不换布局，避免卡片在 3x3 与 4x3 之间来回跳。
+            if (gridState && gridState.autoFit && gridState.cols > 0 && gridState.rows > 0) {
+                const pCols = gridState.cols, pRows = gridState.rows;
+                const pGap = gridGapFor(pCols);
+                const pCellW = (w - pGap * (pCols - 1)) / pCols;
+                const pCellH = (h - pGap * (pRows - 1)) / pRows;
+                const pCap = pCols * Math.max(0, pRows - dashRows);
+                if (pCap >= cells && pCellW >= GRID_FIT_COL_FLOOR && pCellH >= GRID_FIT_ROW_FLOOR) {
+                    return { cols: pCols, rows: pRows, gap: pGap, cellW: pCellW, cellH: pCellH, fits: true };
+                }
+            }
+            let best = null;
+            for (let cols = GRID_MIN_COLS; cols <= GRID_MAX_COLS; cols++) {
+                const gap = gridGapFor(cols);
+                const cellW = (w - gap * (cols - 1)) / cols;
+                if (cellW < GRID_FIT_COL_FLOOR) continue;
+                const rows = clampInt(Math.ceil(cells / cols) + dashRows, GRID_MIN_ROWS, GRID_MAX_ROWS);
+                const cellH = (h - gap * (rows - 1)) / rows;
+                if (cellH < GRID_FIT_ROW_FLOOR) continue;
+                const score = Math.min(cellW / 420, cellH / 300);
+                if (!best || score > best.score + 1e-6 || (Math.abs(score - best.score) <= 1e-6 && cols < best.cols)) {
+                    best = { cols: cols, rows: rows, gap: gap, cellW: cellW, cellH: cellH, score: score };
+                }
+            }
+            if (best) return { cols: best.cols, rows: best.rows, gap: best.gap, cellW: best.cellW, cellH: best.cellH, fits: true };
             const cols = clampInt(Math.floor(w / GRID_MIN_COL_W), GRID_MIN_COLS, GRID_MAX_COLS);
-            let rows = clampInt(Math.floor(h / GRID_MIN_ROW_H), GRID_MIN_ROWS, GRID_MAX_ROWS);
-            // 需要的单元格数：普通卡片按 1×1 计，DASH 整行卡片等价于「再占满一行」
-            const needed = cardCount + (hasDashCard() ? cols : 0);
-            const rowCap = Math.max(GRID_MIN_ROWS, Math.min(GRID_MAX_ROWS, Math.floor(h / GRID_FIT_ROW_FLOOR)));
-            while (cols * rows < needed && rows < rowCap) rows++;
-            return { cols: cols, rows: rows, fits: needed <= 0 || cols * rows >= needed };
+            const gap = gridGapFor(cols);
+            const rows = clampInt(Math.ceil(cells / cols) + dashRows, GRID_MIN_ROWS, GRID_MAX_ROWS);
+            return { cols: cols, rows: rows, gap: gap, cellW: w / Math.max(1, cols), cellH: h / Math.max(1, rows), fits: false };
         }
 
         function applyGrid() {
@@ -733,10 +796,10 @@ namespace LiteMonitor.src.WebServer
             // 装得下：行高由 1fr 均分（CSS grid-auto-rows: minmax(0,1fr)），--card-h 只作兜底；
             // 装不下：退回舒适行高 GRID_MIN_ROW_H，卡片不再被压扁，改由 fit-scroll 纵向滚动。
             const fits = autoFit && auto.fits;
+            const gap = gridGapFor(cols);
             const rowH = fits
-                ? Math.max(96, Math.floor(viewport.h / rows))
-                : Math.max(GRID_MIN_ROW_H, Math.floor(viewport.h / Math.max(1, rows)));
-            const gap = cols > 4 ? 10 : (cols > 2 ? 14 : 20);
+                ? Math.max(96, Math.floor((viewport.h - gap * (rows - 1)) / Math.max(1, rows)))
+                : Math.max(GRID_MIN_ROW_H, Math.floor((viewport.h - gap * (rows - 1)) / Math.max(1, rows)));
 
             root.style.setProperty('--grid-cols', cols);
             root.style.setProperty('--grid-rows', rows);
@@ -748,17 +811,36 @@ namespace LiteMonitor.src.WebServer
 
             // 字号缩放只作用于自动铺满：按实际单元格尺寸相对「舒适尺寸」估比例，夹到 [0.8, 1.15]。
             // 手动模式不缩放（用户已经自己定了行列，字号只受 fontScale 控制）。
+            const padPx = cols > 4 ? 10 : (cols > 2 ? 12 : 16);
+            let fitScale = 1;
             if (autoFit) {
-                const cellW = viewport.w / cols;
-                const cellH = viewport.h / rows;
+                const cellW = (viewport.w - gap * (cols - 1)) / cols;
+                const cellH = (viewport.h - gap * (rows - 1)) / rows;
                 const scaleW = cellW / 420;
                 const scaleH = cellH / 300;
-                const scale = Math.min(FIT_SCALE_MAX, Math.max(FIT_SCALE_MIN, Math.min(scaleW, scaleH)));
-                root.style.setProperty('--fit-scale', scale.toFixed(3));
-                root.style.fontSize = (baseFontPx * scale).toFixed(2) + 'px';
+                fitScale = Math.min(FIT_SCALE_MAX, Math.max(FIT_SCALE_MIN, Math.min(scaleW, scaleH)));
+                root.style.setProperty('--fit-scale', fitScale.toFixed(3));
+                root.style.fontSize = (baseFontPx * fitScale).toFixed(2) + 'px';
             } else {
                 root.style.removeProperty('--fit-scale');
                 root.style.fontSize = baseFontPx + 'px';
+            }
+
+            // 自动铺满时圆环必须跟着行高一起缩：卡片 rowH 只有 150~180px 时固定 130px 的圆环会被卡片裁掉。
+            // 估算卡片内高 = 行高 - 上下内边距 - 边框 - 标题行 - 间距，圆环取其中可用高度（夹 56..130）。
+            let ringPx = 130;
+            if (autoFit) {
+                const rowPx = Math.max(60, (viewport.h - gap * (rows - 1)) / Math.max(1, rows));
+                const headPx = 0.95 * (baseFontPx * fitScale) * 1.45;
+                // 卡片内高 = 行高 - 上下内边距(各 padPx) - 2px 边框 - 标题行 - 标题与内容间距(10px)；
+                // 圆环最多占内高的 62%（还要给右侧/下方明细留空间），夹到 52..130。
+                const availPx = rowPx - padPx * 2 - 2 - headPx - 10;
+                const cellW = (viewport.w - gap * (cols - 1)) / cols;
+                // 圆环也不能超过单元格宽度的 30%，否则并排的明细列表被挤窄（「已提交内存」会被挤成 3 行）。
+                ringPx = Math.max(52, Math.min(130, Math.floor(Math.min(availPx * 0.82, cellW * 0.30))));
+                root.style.setProperty('--ring-size', ringPx + 'px');
+            } else {
+                root.style.removeProperty('--ring-size');
             }
 
             clampAllCardSpans();

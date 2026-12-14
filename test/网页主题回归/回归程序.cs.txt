@@ -49,6 +49,7 @@ namespace 网页主题回归
             TestToCssVars();
             TestWebUiGridNormalize();
             TestWebUiChartNormalize();
+            TestLegacyDefaultsMigration();
 
             Console.WriteLine("PASS=" + _pass + " FAIL=" + _fail);
             Console.WriteLine(_fail == 0 ? "ALL-OK" : "HAS-FAILURE");
@@ -310,6 +311,29 @@ namespace 网页主题回归
             var c4 = new WebUiConfig { ChartMetrics = new Dictionary<string, List<string>> { { "CPU", many } } };
             Check("超量曲线清洗成功", c4.Normalize(out _));
             Check("每卡曲线截断到 6 条", c4.ChartMetrics["CPU"].Count == 6, c4.ChartMetrics["CPU"].Count.ToString());
+        }
+
+        private static void TestLegacyDefaultsMigration()
+        {
+            // 旧默认色（#09090b / #71717a）应被迁到新默认，避免「跟随桌面主题」把它们当成用户手选色。
+            var old = new WebUiConfig { Bg = "#09090b", TextSub = "#71717a" };
+            bool moved = old.MigrateLegacyDefaults();
+            Check("旧默认背景迁移到纯黑", moved && old.Bg == "#000000", old.Bg);
+            Check("旧默认次要文字迁移到新默认", old.TextSub == "#a1a1aa", old.TextSub);
+
+            // 大小写不敏感
+            var upper = new WebUiConfig { Bg = "#09090B", TextSub = "#71717A" };
+            Check("大写旧默认色也迁移", upper.MigrateLegacyDefaults() && upper.Bg == "#000000" && upper.TextSub == "#a1a1aa");
+
+            // 用户手选的颜色必须原样保留，且不再报告变更
+            var custom = new WebUiConfig { Bg = "#123456", TextSub = "#654321" };
+            Check("用户手选色不被迁移覆盖", !custom.MigrateLegacyDefaults() && custom.Bg == "#123456" && custom.TextSub == "#654321",
+                  custom.Bg + "/" + custom.TextSub);
+
+            // 已经是新默认时不应报告变更（避免每次 Load 都写库）
+            var fresh = new WebUiConfig();
+            bool before = fresh.Bg == "#000000" && fresh.TextSub == "#a1a1aa";
+            Check("新默认配置不再报告迁移", before && !fresh.MigrateLegacyDefaults(), fresh.Bg + "/" + fresh.TextSub);
         }
     }
 }

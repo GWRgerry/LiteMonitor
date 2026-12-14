@@ -311,6 +311,11 @@ namespace LiteMonitor
             {
                 _instance.WebUi = new WebUiConfig();
             }
+            else
+            {
+                // 旧版默认色（#09090b / #71717a）迁移到新默认（#000000 / #a1a1aa），手改过的颜色不受影响。
+                _instance.WebUi.MigrateLegacyDefaults();
+            }
 
             // 兼容旧配置：色带颜色点缺失或为空时补默认 4 档（JSON 里显式写 null 也能兜底）
             if (_instance.CpuCoreGradientStops == null || _instance.CpuCoreGradientStops.Count == 0)
