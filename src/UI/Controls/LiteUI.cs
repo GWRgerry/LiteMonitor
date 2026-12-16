@@ -802,9 +802,11 @@ namespace LiteMonitor.src.UI.Controls
 
     
     /// <summary>
-    /// 终极防闪烁面板
-    /// 1. 开启双缓冲合成
-    /// 2. 拦截背景擦除 (消除白屏闪烁的关键)
+    /// 双缓冲防闪烁面板
+    /// 1. 开启双缓冲合成（背景由 WinForms 在 WM_PAINT 内统一绘制）
+    /// 2. 拦截背景擦除（与 AllPaintingInWmPaint 的默认行为一致，减少首次绘制闪烁）
+    /// 注意：不要叠加 WS_EX_COMPOSITED。该面板被设置页的 AutoScroll 容器使用，
+    /// 该扩展样式会让拖动滚动条滑块时画面停在按下时的帧、松手后才刷新。
     /// </summary>
     public class BufferedPanel : Panel
     {
@@ -820,19 +822,9 @@ namespace LiteMonitor.src.UI.Controls
             this.UpdateStyles();
         }
 
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
-                return cp;
-            }
-        }
-
-        // ★★★ 核心修复：拦截 WM_ERASEBKGND ★★★
-        // Windows 默认会先用背景色清除窗口，这会导致一瞬间的“白屏”或“黑屏”。
-        // 我们直接返回 1 (true)，告诉 Windows“我已经擦除过了，你别管”，从而消灭闪烁。
+        // 拦截 WM_ERASEBKGND：直接返回 1，告诉 Windows 背景不需单独擦除。
+        // 背景仍会由 WinForms 在 WM_PAINT（OnPaintBackground）中按裁剪区完整重绘，
+        // 因此 AutoScroll 滚动露出的新区域不会留下残影。
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == 0x0014) // WM_ERASEBKGND

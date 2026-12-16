@@ -420,10 +420,21 @@ internal static class Program
         {
             foreach (MetricUtils.UnitContext ctx in contexts)
             {
+                // 文本项的完整文本本来自带单位，主面板/任务栏不追加；
+                // 只有 BAT.Wh 在设置页「单位」列显示 Wh（仅设置页两种上下文）。
+                string expected = key == TextMetrics.KeyBatWh
+                    && (ctx == MetricUtils.UnitContext.SettingsPanel || ctx == MetricUtils.UnitContext.SettingsTaskbar)
+                    ? "Wh" : "";
                 string unit = MetricUtils.GetUnitStr(key, 50f, ctx);
-                Check(key + " 在 " + ctx + " 下无单位", unit == "", "[" + unit + "]");
+                Check(key + " 在 " + ctx + " 下单位=" + (expected.Length == 0 ? "空" : expected), unit == expected, "[" + unit + "]");
             }
         }
+
+        // 对照：BAT.Wh 设置页两上下文固定为 Wh，主面板/任务栏保持空以免文本后重复追加
+        Check("BAT.Wh 在 SettingsPanel 下单位为 Wh", MetricUtils.GetUnitStr(TextMetrics.KeyBatWh, 0f, MetricUtils.UnitContext.SettingsPanel) == "Wh");
+        Check("BAT.Wh 在 SettingsTaskbar 下单位为 Wh", MetricUtils.GetUnitStr(TextMetrics.KeyBatWh, 0f, MetricUtils.UnitContext.SettingsTaskbar) == "Wh");
+        Check("BAT.Wh 在 Panel 下无额外单位", MetricUtils.GetUnitStr(TextMetrics.KeyBatWh, 0f, MetricUtils.UnitContext.Panel) == "");
+        Check("BAT.Wh 在 Taskbar 下无额外单位", MetricUtils.GetUnitStr(TextMetrics.KeyBatWh, 0f, MetricUtils.UnitContext.Taskbar) == "");
 
         // 对照：FPS 仍带单位，说明 GetUnitStr 没有被整体改空
         Check("FPS 在 Panel 下单位非空", MetricUtils.GetUnitStr("FPS", 60f, MetricUtils.UnitContext.Panel) != "");

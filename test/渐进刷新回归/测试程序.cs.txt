@@ -1,0 +1,94 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using LiteMonitor.src.Core;
+using LiteMonitor.src.SystemServices;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+
+    [STAThread]
+    private static int Main()
+    {
+        Check("枚举 None=0", (int)HardwareUpdateLane.None == 0, ((int)HardwareUpdateLane.None).ToString());
+        Check("枚举七通道连续且互异",
+            (int)HardwareUpdateLane.Cpu == 1 && (int)HardwareUpdateLane.Gpu == 2 &&
+            (int)HardwareUpdateLane.Memory == 3 && (int)HardwareUpdateLane.Battery == 4 &&
+            (int)HardwareUpdateLane.Network == 5 && (int)HardwareUpdateLane.Storage == 6 &&
+            (int)HardwareUpdateLane.Mobo == 7);
+
+        CheckKey(null, HardwareUpdateLane.None);
+        CheckKey("", HardwareUpdateLane.None);
+        CheckKey("DASH.HOST", HardwareUpdateLane.None);
+        CheckKey("FPS", HardwareUpdateLane.None);
+        CheckKey("UNKNOWN", HardwareUpdateLane.None);
+
+        CheckKey("CPU.Load", HardwareUpdateLane.Cpu);
+        CheckKey("CPU.Temp", HardwareUpdateLane.Cpu);
+        CheckKey("CPU.Clock", HardwareUpdateLane.Cpu);
+        CheckKey("CPU.Power", HardwareUpdateLane.Cpu);
+        CheckKey("CPU.Voltage", HardwareUpdateLane.Cpu);
+        CheckKey("CPU.Fan", HardwareUpdateLane.Mobo);
+        CheckKey("CPU.Pump", HardwareUpdateLane.Mobo);
+        CheckKey("CASE.Fan", HardwareUpdateLane.Mobo);
+        CheckKey("MOBO.Temp", HardwareUpdateLane.Mobo);
+
+        CheckKey("GPU.Load", HardwareUpdateLane.Gpu);
+        CheckKey("GPU.Core.Load", HardwareUpdateLane.Gpu);
+        CheckKey("GPU.Temp", HardwareUpdateLane.Gpu);
+        CheckKey("GPU.Fan", HardwareUpdateLane.Gpu);
+        CheckKey("GPU2.Load", HardwareUpdateLane.Gpu);
+        CheckKey("GPU5.VRAM", HardwareUpdateLane.Gpu);
+
+        CheckKey("MEM.Load", HardwareUpdateLane.Memory);
+        CheckKey("MEM.Committed", HardwareUpdateLane.Memory);
+        CheckKey("MEM.Virtual", HardwareUpdateLane.Memory);
+        CheckKey("BAT.Percent", HardwareUpdateLane.Battery);
+        CheckKey("BAT.Power", HardwareUpdateLane.Battery);
+        CheckKey("BAT.Remain", HardwareUpdateLane.Battery);
+        CheckKey("BAT.Wh", HardwareUpdateLane.Battery);
+        CheckKey("NET.Up", HardwareUpdateLane.Network);
+        CheckKey("NET2.Down", HardwareUpdateLane.Network);
+        CheckKey("DATA.DayUp", HardwareUpdateLane.Network);
+        CheckKey("DISK.Read", HardwareUpdateLane.Storage);
+        CheckKey("DISK2.Temp", HardwareUpdateLane.Storage);
+
+        // 未初始化实例即验证通道位掩码读写：不依赖真实硬件。
+        var mon = (HardwareMonitor)RuntimeHelpers.GetUninitializedObject(typeof(HardwareMonitor));
+        foreach (HardwareUpdateLane lane in Enum.GetValues<HardwareUpdateLane>())
+            Check($"初始空闲 {lane}", !mon.IsLaneActive(lane));
+
+        FieldInfo field = typeof(HardwareMonitor).GetField("_activeLanes", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Check("_activeLanes 字段存在", field != null);
+        if (field != null)
+        {
+            field.SetValue(mon, 1 << (int)HardwareUpdateLane.Gpu);
+            Check("GPU 通道置位后可读", mon.IsLaneActive(HardwareUpdateLane.Gpu));
+            Check("GPU 置位不影响 CPU", !mon.IsLaneActive(HardwareUpdateLane.Cpu));
+            Check("GPU 置位不影响 Network", !mon.IsLaneActive(HardwareUpdateLane.Network));
+            field.SetValue(mon, (1 << (int)HardwareUpdateLane.Cpu) | (1 << (int)HardwareUpdateLane.Storage));
+            Check("多通道置位可读 CPU", mon.IsLaneActive(HardwareUpdateLane.Cpu));
+            Check("多通道置位可读 Storage", mon.IsLaneActive(HardwareUpdateLane.Storage));
+            Check("多通道置位不影响 Mobo", !mon.IsLaneActive(HardwareUpdateLane.Mobo));
+            field.SetValue(mon, 0);
+            Check("清零后全部空闲", !mon.IsLaneActive(HardwareUpdateLane.Cpu) && !mon.IsLaneActive(HardwareUpdateLane.Storage));
+        }
+
+        Console.WriteLine($"渐进刷新回归：通过 {_passed} 项，失败 {_failed} 项。");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static void CheckKey(string? key, HardwareUpdateLane expected)
+    {
+        var actual = HardwareUpdateLanes.ForKey(key);
+        Check($"ForKey({key ?? "null"}) == {expected}", actual == expected, actual.ToString());
+    }
+
+    private static void Check(string name, bool ok, string? detail = null)
+    {
+        if (ok) _passed++;
+        else _failed++;
+        if (!ok) Console.WriteLine($"失败：{name} {(detail ?? "")}");
+    }
+}

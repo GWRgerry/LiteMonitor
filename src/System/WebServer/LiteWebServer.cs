@@ -335,6 +335,9 @@ namespace LiteMonitor.src.WebServer
                     else if (item.Key == "CPU.Load") isPrimary = true;
                     else if (item.Key == "MEM.Load") isPrimary = true;
                     else if (item.Key == "GPU.Core.Load" || item.Key == "GPU.Load") isPrimary = true;
+                    // 多显卡：GPU2.Load / GPU2.Core.Load … 也是各卡的主指标（状态色取它）
+                    else if (MultiDeviceKeys.TryParseMultiDeviceKey(item.Key, out string devCategory, out _) &&
+                             devCategory == "GPU" && item.Key.EndsWith(".Load", StringComparison.Ordinal)) isPrimary = true;
                     else isPrimary = false;
                 }
 

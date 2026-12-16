@@ -88,7 +88,7 @@
     "BAT.Voltage": "BVOL",
     "BAT.Current": "BCUR",
     "BAT.Remain": "ETA",
-    "BAT.Wh": "WH"
+    "BAT.Wh": "CAP"
   },
   "Menu": {
     "__Comment_Global__": "--- Global ---",

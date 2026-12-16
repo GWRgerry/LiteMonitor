@@ -28,6 +28,8 @@ namespace LiteMonitor.src.SystemServices
 
         // 对象级缓存：(Sensor对象)
         private Dictionary<string, ISensor> _manualSensorCache = new();
+        // [渐进刷新] 采样通道是否正在后台更新；为真时返回上一帧有效值，避免读到硬件库正在写入的传感器。
+        private readonly Func<HardwareUpdateLane, bool>? _isLaneBusy;
 
         private const float AutoMoboTempHardMax = 95f;
         private const float ManualMoboTempHardMax = 125f;
@@ -43,7 +45,7 @@ namespace LiteMonitor.src.SystemServices
         // [多设备] 上一次的多设备启用签名，用于在用户勾选/取消额外设备项时重建映射与预热
         private string _lastMultiSig = "";
         
-        public HardwareValueProvider(Computer c, Settings s, SensorMap map, NetworkManager net, DiskManager disk, FpsCounter fpsCounter,PerformanceCounterManager perfManager, object syncLock, Dictionary<string, float> lastValid)
+        public HardwareValueProvider(Computer c, Settings s, SensorMap map, NetworkManager net, DiskManager disk, FpsCounter fpsCounter, PerformanceCounterManager perfManager, object syncLock, Dictionary<string, float> lastValid, Func<HardwareUpdateLane, bool>? isLaneBusy = null)
         {
             _computer = c;
             _cfg = s;
@@ -54,6 +56,7 @@ namespace LiteMonitor.src.SystemServices
             _perfManager = perfManager;
             _lock = syncLock;
             _lastValidMap = lastValid;
+            _isLaneBusy = isLaneBusy;
 
             // 初始化子服务
             _componentProcessor = new ComponentProcessor(c, s, map);
@@ -187,14 +190,24 @@ namespace LiteMonitor.src.SystemServices
             }
         }
 
-        /// <summary>
-        /// 每一轮更新开始时的准备工作（清空帧缓存、检查配置变更、更新电源状态）
-        /// </summary>
-        public void OnUpdateTickStarted()
+        /// <summary>只清空本帧缓存，不重建映射/预热（采样通道仍在后台运行时使用）。</summary>
+        public void ClearTickCache()
         {
             lock (_lock)
             {
                 _tickCache.Clear();
+            }
+        }
+
+        /// <summary>
+        /// 每一轮更新开始时的准备工作（清空帧缓存、检查配置变更、更新电源状态）
+        /// </summary>
+        public void OnUpdateTickStarted(bool allowRebuild = true)
+        {
+            lock (_lock)
+            {
+                _tickCache.Clear();
+                if (!allowRebuild) return;
 
                 bool gpuChanged = _lastPrefGpu != (_cfg.PreferredGpu ?? "");
 
@@ -278,6 +291,7 @@ namespace LiteMonitor.src.SystemServices
             {
                 Monitor.TryEnter(_lock, 10, ref lockTaken);
                 if (!lockTaken) return null;
+                if (_isLaneBusy != null && _isLaneBusy(HardwareUpdateLane.Cpu)) return null;
 
                 return _componentProcessor.GetCpuCoreLoads();
             }
@@ -303,6 +317,14 @@ namespace LiteMonitor.src.SystemServices
                     // 所以此时读取是安全的（虽然没有锁，但没有并发写入）。
                     if (_lastValidMap.TryGetValue(key, out float lastVal)) return lastVal;
                     return null;
+                }
+
+                // [渐进刷新] 对应采样通道正在后台更新：返回上一帧有效值，不写 _tickCache，
+                // 也不碰正在被硬件库写入的传感器，避免读到半更新数据。
+                var lane = HardwareUpdateLanes.ForKey(key);
+                if (lane != HardwareUpdateLane.None && _isLaneBusy != null && _isLaneBusy(lane))
+                {
+                    return _lastValidMap.TryGetValue(key, out float laneLastVal) ? laneLastVal : null;
                 }
 
                 // ★★★ [新增 3] 优先查缓存，如果本帧算过，直接返回 ★★★

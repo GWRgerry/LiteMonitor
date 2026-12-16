@@ -39,6 +39,11 @@ namespace LiteMonitor.src.SystemServices
         private volatile bool _isReloading = false;
         private volatile bool _isOpening = false;
         private bool _gpuMapRepairAttempted = false;
+        // [渐进刷新] 正在后台采样的通道位掩码（访问须持 _lock）；采样轮互斥门；GPU 传感器映射待修复。
+        // 这些都是值类型字段：部分回归用未初始化对象反射构造 HardwareMonitor，不能新增引用类型字段。
+        private int _activeLanes;
+        private int _updateCycleGate;
+        private bool _gpuMapRepairPending;
 
         // 计时器相关
         private long _tickCounter = 0;
@@ -110,6 +115,7 @@ namespace LiteMonitor.src.SystemServices
                 _perfCounterManager, 
                 _lock, 
                 _lastValidMap
+                , IsLaneActive
             );
 
             // 3. 异步启动 (唯一优化：不卡UI)
@@ -178,119 +184,246 @@ namespace LiteMonitor.src.SystemServices
             });
         }
 
-        public void UpdateAll()
+        /// <summary>某个采样通道是否正在后台采样。取值层据此返回上一帧有效值，避免读到半更新传感器。</summary>
+        public bool IsLaneActive(HardwareUpdateLane lane)
+        {
+            int bit = 1 << (int)lane;
+            return (Volatile.Read(ref _activeLanes) & bit) != 0;
+        }
+
+        /// <summary>同步全量刷新（测试/启动兜底用），等待所有采样通道完成后再返回并通知一次。</summary>
+        public void UpdateAll() => RunUpdateAll(waitForLanes: true);
+
+        /// <summary>
+        /// [渐进刷新] 启动一轮后台采样后立即返回：7 条通道各自在独立 Task 更新，
+        /// 任一通道完成（或异常）就立刻触发 OnValuesUpdated，界面无需等所有硬件返回。
+        /// </summary>
+        public void UpdateAllProgressive() => RunUpdateAll(waitForLanes: false);
+
+        private void RunUpdateAll(bool waitForLanes)
         {
             if (_isOpening) return;
-
-            // [Fix #290] 标记是否需要触发重载（因硬件变更或故障）
-            bool needsReload = false;
-
+            if (Interlocked.Exchange(ref _updateCycleGate, 1) == 1) return;
             try
             {
-                // 1. 更新计时器
+                // 1. 更新时间与需求
                 double timeDelta = UpdateTiming();
-
-                // 2. 计算更新需求
                 var requirements = CheckUpdateRequirements();
-
-                _valueProvider.OnUpdateTickStarted();
+                bool isSlowScanTick = (_secondsCounter % 3 == 0); // 3秒一次 (慢速扫描)
+                bool needDiskBgScan = (_secondsCounter % 10 == 0); // 10秒一次 (磁盘后台扫描)
+                var tasks = new List<Task>(8);
 
                 lock (_lock)
                 {
-                    // 每十分钟兜底重建后，同步取值缓存，避免继续使用旧传感器对象。
-                    if (_sensorMap.EnsureFresh(_computer, _cfg))
-                        _valueProvider.PreCacheAllSensors(_sensorMap);
+                    if (_activeLanes == 0)
+                    {
+                        _valueProvider.OnUpdateTickStarted();
+                        // 每十分钟兜底重建后，同步取值缓存，避免继续使用旧传感器对象。
+                        if (_sensorMap.EnsureFresh(_computer, _cfg))
+                            _valueProvider.PreCacheAllSensors(_sensorMap);
+                        if (_gpuMapRepairPending)
+                        {
+                            _gpuMapRepairPending = false;
+                            try { RepairGpuSensorMap(); } catch { }
+                        }
+                    }
+                    else
+                    {
+                        // 有通道还在上一轮采样：只清本帧缓存，不重建映射/预热，避免和正在写的传感器打架。
+                        _valueProvider.OnUpdateTickStarted(allowRebuild: false);
+                    }
 
-                    // 3秒一次 (慢速扫描)
-                    bool isSlowScanTick = (_secondsCounter % 3 == 0); 
-                    // 10秒一次 (磁盘后台扫描)
-                    bool needDiskBgScan = (_secondsCounter % 10 == 0);
-                    bool repairGpuMapAfterLoop = false;
+                    var cpuDevices = new List<IHardware>();
+                    var gpuDevices = new List<IHardware>();
+                    var memDevices = new List<IHardware>();
+                    var batDevices = new List<IHardware>();
+                    var netDevices = new List<IHardware>();
+                    var diskDevices = new List<IHardware>();
+                    var moboDevices = new List<IHardware>();
 
                     foreach (var hw in _computer.Hardware)
                     {
-                        if (hw.HardwareType == HardwareType.Cpu && requirements.NeedCpu) { hw.Update(); continue; }
-                        
-                        // [Fix #290] 显卡防闪退保护：双显卡切换时 Update 可能抛出异常
-                        if (IsGpu(hw) && requirements.NeedGpu) 
-                        { 
-                            if (!requirements.ForceAll && !ShouldUpdateGpuHardware(hw)) continue;
+                        if (hw.HardwareType == HardwareType.Cpu && requirements.NeedCpu) { cpuDevices.Add(hw); continue; }
 
+                        // [Fix #290] 显卡防闪退保护：双显卡切换时 Update 可能抛出异常
+                        if (IsGpu(hw) && requirements.NeedGpu)
+                        {
+                            if (requirements.ForceAll || ShouldUpdateGpuHardware(hw)) gpuDevices.Add(hw);
+                            continue;
+                        }
+
+                        if (hw.HardwareType == HardwareType.Memory && requirements.NeedMem) { memDevices.Add(hw); continue; }
+                        if (hw.HardwareType == HardwareType.Battery && requirements.NeedBat) { batDevices.Add(hw); continue; }
+                        if (hw.HardwareType == HardwareType.Network && requirements.NeedNet) { netDevices.Add(hw); continue; }
+                        if (hw.HardwareType == HardwareType.Storage && requirements.NeedDisk) { diskDevices.Add(hw); continue; }
+
+                        // 递归更新主板 (Motherboard / SuperIO)：每 3 秒一次，减少 I/O 阻塞
+                        if (IsMoboOrCooler(hw) && requirements.NeedMobo)
+                        {
+                            if (isSlowScanTick) moboDevices.Add(hw);
+                            continue;
+                        }
+                    }
+
+                    void StartLane(HardwareUpdateLane lane, List<IHardware> devices)
+                    {
+                        if (devices.Count == 0) return;
+                        int bit = 1 << (int)lane;
+                        // 同一通道上一轮还没结束：跳过，避免同一硬件被并发 Update
+                        if ((_activeLanes & bit) != 0) return;
+                        _activeLanes |= bit;
+                        tasks.Add(Task.Run(() => RunLane(lane, devices, timeDelta, isSlowScanTick, needDiskBgScan)));
+                    }
+
+                    StartLane(HardwareUpdateLane.Cpu, cpuDevices);
+                    StartLane(HardwareUpdateLane.Gpu, gpuDevices);
+                    StartLane(HardwareUpdateLane.Memory, memDevices);
+                    StartLane(HardwareUpdateLane.Battery, batDevices);
+                    StartLane(HardwareUpdateLane.Network, netDevices);
+                    StartLane(HardwareUpdateLane.Storage, diskDevices);
+                    StartLane(HardwareUpdateLane.Mobo, moboDevices);
+                }
+
+                // 任务错峰执行 (调用 SystemOptimizer)
+                SystemOptimizer.RunMaintenanceTasks(_secondsCounter);
+
+                if (waitForLanes && tasks.Count > 0)
+                {
+                    try { Task.WaitAll(tasks.ToArray()); } catch { }
+                }
+                else if (tasks.Count == 0)
+                {
+                    InvokeValuesUpdated();
+                }
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _updateCycleGate, 0);
+            }
+        }
+
+        /// <summary>单条采样通道：不持全局 _lock 执行硬件更新，完成后清位并立即通知界面重绘。</summary>
+        private void RunLane(HardwareUpdateLane lane, List<IHardware> devices, double timeDelta, bool isSlowScanTick, bool needDiskBgScan)
+        {
+            bool repairGpu = false;
+            bool needReload = false;
+            try
+            {
+                switch (lane)
+                {
+                    case HardwareUpdateLane.Cpu:
+                    case HardwareUpdateLane.Memory:
+                    case HardwareUpdateLane.Battery:
+                        foreach (var hw in devices)
+                        {
+                            try { hw.Update(); }
+                            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[{lane} Error] Update failed: {ex.Message}"); }
+                        }
+                        break;
+
+                    case HardwareUpdateLane.Gpu:
+                        foreach (var hw in devices)
+                        {
                             try
                             {
                                 hw.Update();
-                                if (ShouldRepairGpuSensorMap()) repairGpuMapAfterLoop = true;
+                                if (ShouldRepairGpuSensorMap()) repairGpu = true;
                             }
                             catch (Exception ex)
                             {
                                 System.Diagnostics.Debug.WriteLine($"[GPU Error] Update failed: {ex.Message}");
-                                needsReload = true;
+                                needReload = true;
                             }
-                            continue; 
                         }
+                        break;
 
-                        if (hw.HardwareType == HardwareType.Memory && requirements.NeedMem) { hw.Update(); continue; }
-                        if (hw.HardwareType == HardwareType.Battery && requirements.NeedBat) { hw.Update(); continue; }
+                    case HardwareUpdateLane.Network:
+                        foreach (var hw in devices)
+                        {
+                            try { _networkManager.ProcessUpdate(hw, _cfg, timeDelta, isSlowScanTick); }
+                            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Network Error] Update failed: {ex.Message}"); }
+                        }
+                        break;
 
-                        if (hw.HardwareType == HardwareType.Network && requirements.NeedNet)
+                    case HardwareUpdateLane.Storage:
+                        foreach (var hw in devices)
                         {
-                            // ★★★ 修复：使用正确的 timeDelta，而不是 requirements.TimeDelta (它是0) ★★★
-                            _networkManager.ProcessUpdate(hw, _cfg, timeDelta, isSlowScanTick);
-                            continue;
+                            try { _diskManager.ProcessUpdate(hw, _cfg, isSlowScanTick, needDiskBgScan); }
+                            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Disk Error] Update failed: {ex.Message}"); }
                         }
-                        if (hw.HardwareType == HardwareType.Storage && requirements.NeedDisk)
-                        {
-                            _diskManager.ProcessUpdate(hw, _cfg, isSlowScanTick, needDiskBgScan);
-                            continue;
-                        }
-                        
-                        // 递归更新主板 (Motherboard / SuperIO)
-                        if (IsMoboOrCooler(hw) && requirements.NeedMobo)
-                        {
-                             // ★★★ [优化] 降低更新频率：主板传感器每 3 秒更新一次，减少 I/O 阻塞 ★★★
-                             // [Fix] 无论是否 ForceAll (WebServer)，只要是 SuperIO 这种慢速设备，
-                             // 都必须强制跟随慢速扫描周期 (isSlowScanTick)，禁止高频更新。
-                             if (isSlowScanTick)
-                             {
-                                 UpdateWithSubHardware(hw);
-                             }
-                             continue;
-                        }
-                    }
+                        break;
 
-                    if (repairGpuMapAfterLoop)
+                    case HardwareUpdateLane.Mobo:
+                        foreach (var hw in devices)
+                        {
+                            try { UpdateWithSubHardware(hw); }
+                            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Mobo Error] Update failed: {ex.Message}"); }
+                        }
+                        break;
+                }
+            }
+            finally
+            {
+                lock (_lock)
+                {
+                    _activeLanes &= ~(1 << (int)lane);
+                    if (repairGpu && !needReload)
                     {
-                        RepairGpuSensorMap();
+                        // 所有通道都空闲时才能安全重建/预热传感器映射；否则延后到下一轮空闲时处理。
+                        if (_activeLanes == 0)
+                        {
+                            try { RepairGpuSensorMap(); } catch { }
+                        }
+                        else
+                        {
+                            _gpuMapRepairPending = true;
+                        }
                     }
                 }
-                
-                // 任务错峰执行 (调用 SystemOptimizer)
-                SystemOptimizer.RunMaintenanceTasks(_secondsCounter);
-                
-                OnValuesUpdated?.Invoke();
+                if (needReload) ScheduleHardwareReload();
+                InvokeValuesUpdated();
             }
-            catch { }
+        }
 
-            // [Fix #290] 硬件故障自动恢复
-            // 如果检测到 GPU 丢失或驱动崩溃，触发安全重载以刷新硬件列表
-            if (needsReload && !_isReloading)
+        private void InvokeValuesUpdated()
+        {
+            try { OnValuesUpdated?.Invoke(); } catch { }
+        }
+
+        /// <summary>[Fix #290] 硬件故障自动恢复：延迟 2 秒重载，给硬件切换留出缓冲时间。</summary>
+        private void ScheduleHardwareReload()
+        {
+            if (_isReloading) return;
+            _isReloading = true;
+            System.Diagnostics.Debug.WriteLine("[HardwareMonitor] Hardware change detected, triggering reload...");
+            Task.Run(async () =>
             {
-                _isReloading = true;
-                System.Diagnostics.Debug.WriteLine("[HardwareMonitor] Hardware change detected, triggering reload...");
-                
-                // 异步延迟重载，给硬件切换留出缓冲时间
-                Task.Run(async () => 
+                try
                 {
-                    try
-                    {
-                        await Task.Delay(2000); // 等待 2秒让系统硬件列表稳定
-                        ReloadComputerSafe();
-                    }
-                    finally
-                    {
-                        _isReloading = false;
-                    }
-                });
+                    await Task.Delay(2000);
+                    ReloadComputerSafe();
+                }
+                finally
+                {
+                    _isReloading = false;
+                }
+            });
+        }
+
+        /// <summary>等待所有采样通道结束（关闭/重载/释放硬件前调用），超时返回 false。</summary>
+        private bool WaitForLanesIdle(int timeoutMs)
+        {
+            int waited = 0;
+            while (true)
+            {
+                lock (_lock)
+                {
+                    if (_activeLanes == 0) return true;
+                }
+                if (waited >= timeoutMs) return false;
+                Thread.Sleep(10);
+                waited += 10;
             }
         }
 
@@ -298,6 +431,8 @@ namespace LiteMonitor.src.SystemServices
 
         public void Dispose()
         {
+            // 先等后台采样通道结束，避免在硬件库 Update 未返回时 Close 造成崩溃。
+            WaitForLanesIdle(5000);
             // ★★★ 核心修复：加锁！防止与正在运行的 UpdateAll() 冲突 ★★★
             lock (_lock)
             {
@@ -490,6 +625,8 @@ namespace LiteMonitor.src.SystemServices
         {
             try
             {
+                // 必须在没有采样通道运行时才能关闭并重开硬件树。
+                if (!WaitForLanesIdle(5000)) return;
                 lock (_lock)
                 {
                     // 1. 清理业务缓存
@@ -538,6 +675,7 @@ namespace LiteMonitor.src.SystemServices
         {
             try
             {
+                if (!WaitForLanesIdle(5000)) return;
                 lock (_lock)
                 {
                     _networkManager.ClearCache();

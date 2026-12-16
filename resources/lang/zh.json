@@ -83,12 +83,12 @@
     "NET.Down": "🔽",
     "DATA.DayUp": "⏫",
     "DATA.DayDown": "⏬",
-    "BAT.Percent": "🔋",
-    "BAT.Power": "🔋",
-    "BAT.Voltage": "🔋",
-    "BAT.Current": "🔋",
+    "BAT.Percent": "电量",
+    "BAT.Power": "功耗",
+    "BAT.Voltage": "电压",
+    "BAT.Current": "电流",
     "BAT.Remain": "剩余",
-    "BAT.Wh": "Wh"
+    "BAT.Wh": "容量"
   },
   "Menu": {
     "__Comment_Global__": "--- 全局/按钮/右键菜单 ---",

@@ -1808,6 +1808,8 @@ namespace LiteMonitor.src.WebServer
         function render(items, coreData) {
             lastItems = items;
             items = uiFilter(items);
+            // 多设备分组 gid 为 NET2 / DISK2 …，和首选组一样走大数字卡布局
+            const isBigGid = g => /^(NET|DISK|DATA)\d*$/.test(g || '');
             const groups = {}; 
             const orderList = [];
 
@@ -1821,7 +1823,7 @@ namespace LiteMonitor.src.WebServer
 
                 if (i.primary && i.sts > groups[gid].maxSts) groups[gid].maxSts = i.sts;
 
-                const isBigMode = ['NET', 'DISK', 'DATA'].includes(gid);
+                const isBigMode = isBigGid(gid);
                 // [Fix] 判定核心指标 (Core/Ring) 的逻辑
                 // 之前只通过 'Load' 关键字判断，但首次渲染时可能因为数据不全或其他原因导致误判
                 // 这里增强判断逻辑：如果是 CPU/GPU/MEM 组，且是负载/使用率相关的项，则视为核心项
@@ -1843,7 +1845,7 @@ namespace LiteMonitor.src.WebServer
 
             orderList.forEach(gid => {
                 const grp = groups[gid];
-                const isBig = ['NET', 'DISK', 'DATA'].includes(gid);
+                const isBig = isBigGid(gid);
                 const isDash = gid === 'DASH'; // 识别 DASH 组
 
                 if (!cards[gid]) {

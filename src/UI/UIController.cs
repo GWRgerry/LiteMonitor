@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace LiteMonitor
@@ -52,6 +53,8 @@ namespace LiteMonitor
             _cfg = cfg;
             _form = form;
             _mon = new HardwareMonitor(cfg);
+            // [渐进刷新] 任一采样通道返回即通知界面局部重绘，不必等其余硬件
+            _mon.OnValuesUpdated += OnHardwareValuesUpdated;
 
             _layout = new UILayout(ThemeManager.Current);
 
@@ -190,20 +193,109 @@ namespace LiteMonitor
         }
 
         private bool _busy = false;
+        private bool _disposed = false;
+        // [渐进刷新] 已排队一次局部重绘（0/1），合并同一时刻多个通道完成的通知。
+        private int _partialRefreshPending;
 
-        private async void Tick()
+        private void Tick()
         {
             if (_dragging || _busy) return;
             _busy = true;
 
             try
             {
-                await Task.Run(() => _mon.UpdateAll());
+                // [渐进刷新] 只启动后台分通道采样，不等待所有硬件返回；
+                // 任一通道完成会回调 OnHardwareValuesUpdated 立即重绘。
+                _ = Task.Run(() => { try { _mon.UpdateAllProgressive(); } catch { } });
 
-                // [新增] 刷新文字型指标（内存/电池文本项）缓存，每次 Tick 调用一次（内部自带节流）
-                TextMetrics.Poll(_cfg);
+                ApplyHardwareValues();
 
-                // ① 更新竖屏 items
+                HardwareHistoryLogger.RecordSnapshot(_cfg, key => _mon.Get(key));
+
+                CheckTemperatureAlert();
+
+                // 驱动 DashboardService 更新
+                InfoService.Instance.Update();
+
+                // [优化] 在数据更新后检查布局签名 (每秒一次)
+                // 只有当充电状态等导致样本变化时，才标记 Dirty
+                if (_cfg.HorizontalMode && _hxLayout != null)
+                {
+                    string currentLayoutSig = _hxLayout.GetLayoutSignature(_hxColsHorizontal);
+                    if (currentLayoutSig != _lastLayoutSignature)
+                    {
+                        _lastLayoutSignature = currentLayoutSig;
+                        _layoutDirty = true;
+                    }
+                }
+
+                // [新增] 跟随系统深浅色：低频（≥2 秒）采样一次注册表，
+                // 变化时只在「跟随系统」模式下切主题，且与上次应用的主题不同才动，避免重复应用。
+                // 先判模式再采样：固定模式下一个注册表都不用读。
+                _systemThemePollAcc += _timer.Interval;
+                if (_systemThemePollAcc >= 2000)
+                {
+                    _systemThemePollAcc = 0;
+                    if (ThemeManager.IsFollowSystem(_cfg) && ThemeManager.SystemThemeChanged())
+                    {
+                        string followSkin = ThemeManager.ResolveActiveSkin(_cfg);
+                        if (!string.Equals(followSkin, _lastAppliedSkin, StringComparison.OrdinalIgnoreCase))
+                        {
+                            // retainData = true：系统深浅色切换时列结构与监控项都不变，
+                            // 只换配色与字体，避免整块界面重建造成闪一下
+                            ApplyTheme(followSkin, true);
+                        }
+                    }
+                }
+
+                _form.Invalidate();   
+            }
+            finally
+            {
+                _busy = false;
+            }
+        }
+
+        /// <summary>
+        /// [渐进刷新] 采样通道完成后的回调（后台线程）：合并排队到 UI 线程，
+        /// 立即按当前已就绪的数据重算取值并重绘，不等未响应的硬件。
+        /// </summary>
+        private void OnHardwareValuesUpdated()
+        {
+            if (_disposed || _dragging) return;
+            if (Interlocked.Exchange(ref _partialRefreshPending, 1) == 1) return;
+            try
+            {
+                if (!_form.IsHandleCreated || _form.IsDisposed)
+                {
+                    Interlocked.Exchange(ref _partialRefreshPending, 0);
+                    return;
+                }
+                _form.BeginInvoke((Action)(() =>
+                {
+                    Interlocked.Exchange(ref _partialRefreshPending, 0);
+                    if (_disposed || _dragging) return;
+                    try
+                    {
+                        ApplyHardwareValues();
+                        _form.Invalidate();
+                    }
+                    catch { }
+                }));
+            }
+            catch
+            {
+                Interlocked.Exchange(ref _partialRefreshPending, 0);
+            }
+        }
+
+        /// <summary>按当前可用的硬件读数刷新竖屏/横屏/任务栏/每核心条带（只碰 UI 线程）。</summary>
+        private void ApplyHardwareValues()
+        {
+            // [新增] 刷新文字型指标（内存/电池文本项）缓存（内部自带节流）
+            TextMetrics.Poll(_cfg);
+
+            // ① 更新竖屏 items
                 foreach (var g in _groups)
                     foreach (var it in g.Items)
                     {
@@ -279,51 +371,6 @@ namespace LiteMonitor
 
                 // [新增] 主面板条带（如果启用了）同样回填，竖版布局每帧按 MetricItem.CoreLoads 绘制
                 if (_panelCoresItem != null) _panelCoresItem.CoreLoads = _cpuCoreLoads;
-
-                HardwareHistoryLogger.RecordSnapshot(_cfg, key => _mon.Get(key));
- 
-                CheckTemperatureAlert();
-
-                // 驱动 DashboardService 更新
-                InfoService.Instance.Update();
-
-                // [优化] 在数据更新后检查布局签名 (每秒一次)
-                // 只有当充电状态等导致样本变化时，才标记 Dirty
-                if (_cfg.HorizontalMode && _hxLayout != null)
-                {
-                    string currentLayoutSig = _hxLayout.GetLayoutSignature(_hxColsHorizontal);
-                    if (currentLayoutSig != _lastLayoutSignature)
-                    {
-                        _lastLayoutSignature = currentLayoutSig;
-                        _layoutDirty = true;
-                    }
-                }
-
-                // [新增] 跟随系统深浅色：低频（≥2 秒）采样一次注册表，
-                // 变化时只在「跟随系统」模式下切主题，且与上次应用的主题不同才动，避免重复应用。
-                // 先判模式再采样：固定模式下一个注册表都不用读。
-                _systemThemePollAcc += _timer.Interval;
-                if (_systemThemePollAcc >= 2000)
-                {
-                    _systemThemePollAcc = 0;
-                    if (ThemeManager.IsFollowSystem(_cfg) && ThemeManager.SystemThemeChanged())
-                    {
-                        string followSkin = ThemeManager.ResolveActiveSkin(_cfg);
-                        if (!string.Equals(followSkin, _lastAppliedSkin, StringComparison.OrdinalIgnoreCase))
-                        {
-                            // retainData = true：系统深浅色切换时列结构与监控项都不变，
-                            // 只换配色与字体，避免整块界面重建造成闪一下
-                            ApplyTheme(followSkin, true);
-                        }
-                    }
-                }
-
-                _form.Invalidate();   
-            }
-            finally
-            {
-                _busy = false;
-            }
         }
 
         private void BuildMetrics()
@@ -701,6 +748,8 @@ namespace LiteMonitor
         }
         public void Dispose()
         {
+            _disposed = true;
+            _mon.OnValuesUpdated -= OnHardwareValuesUpdated;
             _timer.Stop();
             _timer.Dispose();
             _mon.Dispose();

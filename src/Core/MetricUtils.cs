@@ -217,7 +217,16 @@ namespace LiteMonitor.src.Core
             var type = GetType(key);
 
             // 0. 纯文本型指标：文本已自带完整单位（GB / Wh / 时分秒），不再追加
-            if (type == MetricType.Text) return "";
+            //    例外：BAT.Wh 在设置页「单位」列（仅 SettingsPanel / SettingsTaskbar 上下文）
+            //    需要显示 Wh；主面板/任务栏/网页仍直接用 TextMetrics 的完整文本，不追加单位，
+            //    避免出现两个 Wh。
+            if (type == MetricType.Text)
+            {
+                if ((context == UnitContext.SettingsPanel || context == UnitContext.SettingsTaskbar)
+                    && string.Equals(key, TextMetrics.KeyBatWh, StringComparison.OrdinalIgnoreCase))
+                    return "Wh";
+                return "";
+            }
             
             // 1. 内存 (GB vs %)
             if (type == MetricType.Memory) 

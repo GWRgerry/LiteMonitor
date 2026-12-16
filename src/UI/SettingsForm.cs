@@ -23,16 +23,9 @@ namespace LiteMonitor.src.UI
         private Dictionary<string, SettingsPageBase> _pages = new Dictionary<string, SettingsPageBase>();
         private string _currentKey = "";
 
-        // 恢复 WS_EX_COMPOSITED 以防止闪烁，同时配合页面卸载机制解决卡顿
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
-                return cp;
-            }
-        }
+        // 注意：不要在这里叠加 WS_EX_COMPOSITED。
+        // 该样式会让拖动滚动条滑块时整窗画面停在按下时的那一帧、松手后才刷新；
+        // 防闪烁由窗体自身的 DoubleBuffered 与设置页的 BufferedPanel（双缓冲）负责。
 
         protected override void OnResizeBegin(EventArgs e)
         {
@@ -76,6 +69,8 @@ namespace LiteMonitor.src.UI
             this.Text = LanguageManager.T("Menu.SettingsPanel");
             this.Font = new Font("Microsoft YaHei UI", 9F);
             this.BackColor = UIColors.MainBg;
+            // 普通双缓冲替代 WS_EX_COMPOSITED：既防开屏闪烁，又不会卡住滚动条拖动重绘
+            this.DoubleBuffered = true;
             this.ShowInTaskbar = true;
 
             // 侧边栏
