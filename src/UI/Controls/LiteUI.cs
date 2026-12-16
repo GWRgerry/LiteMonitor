@@ -802,11 +802,12 @@ namespace LiteMonitor.src.UI.Controls
 
     
     /// <summary>
-    /// 双缓冲防闪烁面板
-    /// 1. 开启双缓冲合成（背景由 WinForms 在 WM_PAINT 内统一绘制）
-    /// 2. 拦截背景擦除（与 AllPaintingInWmPaint 的默认行为一致，减少首次绘制闪烁）
+    /// 设置页使用的双缓冲面板。
+    /// 1. 开启标准双缓冲（DoubleBuffered 已包含 AllPaintingInWmPaint，WM_ERASEBKGND 由 WinForms 忽略，
+    ///    背景在 WM_PAINT 中绘制，无需再自定义拦截）
+    /// 2. AutoScroll 容器在拖动滚动条滑块时强制实时滚动，不受系统 SPI_GETDRAGFULLWINDOWS 影响
     /// 注意：不要叠加 WS_EX_COMPOSITED。该面板被设置页的 AutoScroll 容器使用，
-    /// 该扩展样式会让拖动滚动条滑块时画面停在按下时的帧、松手后才刷新。
+    /// 该扩展样式会让拖动滚动条滑块时整窗画面停在按下时的帧、松手后才刷新。
     /// </summary>
     public class BufferedPanel : Panel
     {
@@ -822,17 +823,35 @@ namespace LiteMonitor.src.UI.Controls
             this.UpdateStyles();
         }
 
-        // 拦截 WM_ERASEBKGND：直接返回 1，告诉 Windows 背景不需单独擦除。
-        // 背景仍会由 WinForms 在 WM_PAINT（OnPaintBackground）中按裁剪区完整重绘，
-        // 因此 AutoScroll 滚动露出的新区域不会留下残影。
+        // WinForms 的 ScrollableControl 只在 ScrollStateFullDrag 为真时，才在拖动中的
+        // WM_VSCROLL/WM_HSCROLL（SB_THUMBTRACK）里调用 SetDisplayRectLocation 滚动内容，
+        // 否则要等松手后的 SB_THUMBPOSITION 才滚。该状态取自 SPI_GETDRAGFULLWINDOWS
+        // （SystemInformation.DragFullWindows）；本机实测 SPI 返回 0（即使注册表
+        // DragFullWindows=1），现象就是「拖动时只有滑块在动、内容不动，松手才跳到位」。
+        // 设置页里内容跟随滑块更符合预期：AutoScroll 开启后强制打开该状态，
+        // 滚动仍由 ScrollableControl 自带的滚动逻辑完成。
+        public override bool AutoScroll
+        {
+            get => base.AutoScroll;
+            set
+            {
+                base.AutoScroll = value;
+                if (value)
+                {
+                    SetScrollState(ScrollStateFullDrag, true);
+                }
+            }
+        }
+
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == 0x0014) // WM_ERASEBKGND
-            {
-                m.Result = (IntPtr)1;
-                return;
-            }
             base.WndProc(ref m);
+            // ScrollableControl 处理 WM_SETTINGCHANGE 时会按系统 SPI 重新刷新 FullDrag 状态，
+            // 这里在基类处理之后再强制打开，避免系统设置变化把实时滚动关掉。
+            if (m.Msg == 0x001A && AutoScroll) // WM_SETTINGCHANGE
+            {
+                SetScrollState(ScrollStateFullDrag, true);
+            }
         }
     }
 }

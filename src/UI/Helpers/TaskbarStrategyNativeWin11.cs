@@ -49,11 +49,25 @@ namespace LiteMonitor.src.UI.Helpers
         public void SetPosition(IntPtr taskbarHandle, int left, int top, int w, int h, int manualOffset, bool alignLeft)
         {
             // left/top 已是屏幕绝对坐标（TaskbarBizHelper 算好并含 manualOffset），这里直接摆。
-            // 必须始终 HWND_TOPMOST：系统任务栏本身是置顶窗口，非置顶的浮层会被它压在下面，
-            // 结果又是「看不到」。传 HWND_TOP（IntPtr.Zero）只会排到非置顶层的最上面，不够。
-            IntPtr insertAfter = HWND_TOPMOST;
-            SetWindowPos(_form.Handle, insertAfter, left, top, w, h,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            // 位置 / 尺寸照常更新，但只有面板还不是置顶窗口时才用 HWND_TOPMOST 把它抬进置顶层；
+            // 已经在置顶层时改用 SWP_NOZORDER。实测 SetWindowPos(已置顶窗口, HWND_TOPMOST, ...)
+            // 会把它重新插到同层置顶窗口的最上面——每 Tick 都调一次就会把面板压到 Windows 任务栏
+            // 自己的右键菜单（以及其它同层置顶菜单 / 浮窗）之上；自己的右键菜单同样被盖住后
+            // 要到下一次重排才回到菜单下方，表现为「右键后面板消失一下」。
+            // Z 序恢复改由 TaskbarZOrderGuard 在真被 shell 任务栏 / 开始菜单压住时才做。
+            bool topmost = (GetWindowLong(_form.Handle, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+            if (topmost)
+            {
+                SetWindowPos(_form.Handle, IntPtr.Zero, left, top, w, h,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+            else
+            {
+                // 系统任务栏本身是置顶窗口，非置顶的浮层会被它压在下面，结果又是「看不到」。
+                // 传 HWND_TOP（IntPtr.Zero）只会排到非置顶层的最上面，不够。
+                SetWindowPos(_form.Handle, HWND_TOPMOST, left, top, w, h,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
         }
 
         /// <summary>

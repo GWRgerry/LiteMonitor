@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Text;
 using System.Windows.Forms;
 using static LiteMonitor.src.UI.Helpers.NativeMethods;
 
@@ -49,6 +50,17 @@ namespace LiteMonitor.src.UI.Helpers
         // 前台事件可能连着来，用它保证同一时刻最多只有一个待处理的重排。
         private bool _reassertPending;
 
+        // 最多向上查这么多个窗口：面板正上方常堆着 explorer 的隐藏置顶助手窗
+        //（tooltips_class32 / ForegroundStaging / IME）与自家隐藏 tooltip，真正会盖住面板的
+        // 任务栏往往排在它们后面。
+        private const int MaxZOrderScan = 32;
+
+        // 前台窗口变化后补查一次 Z 序的延迟：Explorer 通常先切前台、稍后（几十毫秒）才把
+        // 任务栏 / 开始菜单抬到置顶层，立刻查那一次容易扑空，于是表现为「切到任务栏后
+        // 消失一下，下一 Tick 才回来」。
+        private const int ForegroundRecheckDelayMs = 300;
+        private readonly System.Windows.Forms.Timer _recheckTimer;
+
         private bool _disposed;
 
         public TaskbarZOrderGuard(Form form, TaskbarWinHelper winHelper)
@@ -56,6 +68,9 @@ namespace LiteMonitor.src.UI.Helpers
             _form = form;
             _winHelper = winHelper;
             _foregroundCallback = OnForegroundChanged;
+
+            _recheckTimer = new System.Windows.Forms.Timer { Interval = ForegroundRecheckDelayMs };
+            _recheckTimer.Tick += OnRecheckTimerTick;
 
             try { _ownPid = (uint)Process.GetCurrentProcess().Id; }
             catch { _ownPid = 0; }
@@ -104,6 +119,9 @@ namespace LiteMonitor.src.UI.Helpers
                         _reassertPending = false;
                         EnsureVisible();
                     }));
+                    // 立刻那一次之外再排一次延迟补查（见 ForegroundRecheckDelayMs 注释）；
+                    // 已经在计时中就不重置，避免前台事件连发时把补查一直往后推。
+                    if (!_recheckTimer.Enabled) _recheckTimer.Start();
                     return;
                 }
             }
@@ -168,48 +186,108 @@ namespace LiteMonitor.src.UI.Helpers
             return true;
         }
 
+        private void OnRecheckTimerTick(object? sender, EventArgs e)
+        {
+            _recheckTimer.Stop();
+            if (_disposed) return;
+            try { EnsureVisible(); } catch { }
+        }
+
         /// <summary>
-        /// 粗略判断面板是否被上层窗口压住：取同一父窗口里排在面板正前面的那个窗口，
-        /// 它属于别的进程、可见、没最小化，且矩形与面板相交时才算压住。
+        /// 判断面板是否真被「会盖住它的 shell 窗口」压住。
         ///
-        /// 只查紧邻的那一个：任务栏、开始菜单这类会把面板盖住的窗口一旦抬起来，
-        /// 必然直接排在面板正上方，这样就够用，也不必每轮遍历整条 Z 序。
-        /// 属于本进程的窗口（右键菜单、悬浮提示、主面板）一律不算遮挡。
+        /// 挤占式（WS_CHILD）保持原来的单兄弟判断：面板只是 ReBar 的子窗口，
+        /// 紧邻的那个兄弟（任务列表等）可见且相交就算被压住。
+        ///
+        /// 顶层浮层则必须沿 GW_HWNDPREV 走整条链：实测面板正上方紧邻的窗口几乎从来不是
+        /// 真正盖住它的任务栏——explorer 在置顶层堆了十几个隐藏的助手窗
+        ///（tooltips_class32 / ForegroundStaging / IME），自家的隐藏 tooltip 也夹在中间。
+        /// 旧实现只查紧邻一个，遇到不可见或自家窗口就返回 false，守卫因此形同虚设，
+        /// 只能等下一 Tick 的 SetPosition 把面板抬回来。
+        /// 这里跳过不可见 / 最小化 / 本 PID 窗口；面板是置顶窗时一遇到非置顶窗口就停
+        ///（置顶层整体在不置顶层之上）；只有「可见、置顶、与面板相交、且属于 shell
+        /// 任务栏 / 开始菜单宿主」的窗口才算遮挡——右键菜单（#32768）与别的置顶浮层
+        /// 一律视为「合法在上面」，不把面板抬到它们之上。
         /// </summary>
         private bool IsLikelyCovered(IntPtr hwnd)
         {
-            IntPtr above = GetWindow(hwnd, GW_HWNDPREV);
-            if (above == IntPtr.Zero) return false;    // 已经排在最上层
-            if (!IsWindowVisible(above)) return false; // 不可见的窗口不挡视线
-            if (IsIconic(above)) return false;         // 最小化的窗口不占 Z 序
-
-            // 面板自己是置顶窗口、上面的那个不是：Windows 保证置顶层整体排在不置顶层之上，
-            // 这种情况下面板其实没被遮住，无需重排（避免每轮 Tick 都白做一次 SetWindowPos）。
-            bool selfTopmost = (GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-            bool aboveTopmost = (GetWindowLong(above, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-            if (selfTopmost && !aboveTopmost) return false;
-
-            if (_ownPid != 0)
-            {
-                try
-                {
-                    GetWindowThreadProcessId(above, out uint pid);
-                    if (pid == _ownPid) return false;  // 自家窗口压在面板上面是正常状态
-                }
-                catch { }
-            }
-
-            if (!GetWindowRect(above, out RECT cover)) return false;
             if (!GetWindowRect(hwnd, out RECT self)) return false;
 
-            return self.left < cover.right && cover.left < self.right
-                && self.top < cover.bottom && cover.top < self.bottom;
+            bool selfChild = (GetWindowLong(hwnd, GWL_STYLE) & WS_CHILD) != 0;
+            bool selfTopmost = (GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+
+            IntPtr above = GetWindow(hwnd, GW_HWNDPREV);
+            if (above == IntPtr.Zero) return false;    // 已经排在最上层
+
+            if (selfChild)
+            {
+                if (!IsWindowVisible(above)) return false; // 不可见的窗口不挡视线
+                if (IsIconic(above)) return false;         // 最小化的窗口不占 Z 序
+                if (IsOwnWindow(above)) return false;      // 自家窗口压在面板上面是正常状态
+                if (!GetWindowRect(above, out RECT sibling)) return false;
+                return Intersects(self, sibling);
+            }
+
+            for (int i = 0; i < MaxZOrderScan && above != IntPtr.Zero; i++)
+            {
+                IntPtr next = GetWindow(above, GW_HWNDPREV);
+
+                if (IsWindowVisible(above) && !IsIconic(above) && !IsOwnWindow(above))
+                {
+                    bool aboveTopmost = (GetWindowLong(above, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+                    // 面板是置顶窗、上面的这个不是：Windows 保证置顶层整体排在不置顶层之上，
+                    // 再往上只会是不置顶窗口，面板其实没被遮住。
+                    if (selfTopmost && !aboveTopmost) return false;
+
+                    if (aboveTopmost && IsShellCoverSource(above)
+                        && GetWindowRect(above, out RECT cover) && Intersects(self, cover))
+                        return true;
+                }
+
+                above = next;
+            }
+            return false;
+        }
+
+        private bool IsOwnWindow(IntPtr h)
+        {
+            if (_ownPid == 0) return false;
+            try
+            {
+                GetWindowThreadProcessId(h, out uint pid);
+                return pid == _ownPid;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// 只有 shell 自己的任务栏 / 开始菜单宿主窗口才值得把面板抬上去；
+        /// 右键菜单（#32768）、工具提示、第三方置顶浮窗都不在其中。
+        /// </summary>
+        private static bool IsShellCoverSource(IntPtr h)
+        {
+            var sb = new StringBuilder(64);
+            if (GetClassName(h, sb, sb.Capacity) <= 0) return false;
+            string cls = sb.ToString();
+            return cls == "Shell_TrayWnd"
+                || cls == "Shell_SecondaryTrayWnd"
+                || cls == "Windows.UI.Core.CoreWindow"      // 开始菜单 / 搜索 / ShellExperienceHost
+                || cls == "XamlExplorerHostIslandWindow"    // Win11 XAML 浮出宿主
+                || cls == "MultitaskingViewFrame";          // 任务视图
+        }
+
+        private static bool Intersects(RECT a, RECT b)
+        {
+            return a.left < b.right && b.left < a.right
+                && a.top < b.bottom && b.top < a.bottom;
         }
 
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
+
+            try { _recheckTimer.Stop(); _recheckTimer.Dispose(); } catch { }
 
             if (_hForegroundHook != IntPtr.Zero)
             {

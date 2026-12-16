@@ -32,7 +32,7 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 21 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`多设备键回归`、`多设备标签回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`、`文本指标回归`、`电源唤醒回归`。
+- `test/` 下 22 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`多设备键回归`、`多设备标签回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`、`文本指标回归`、`电源唤醒回归`、`渐进刷新回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
   `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限；
   `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`），
@@ -134,8 +134,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
   面板被挂到 ReBar 下挤压任务列表，而原生 Win11 任务栏是 XAML 合成的（`Windows.UI.Composition.DesktopWindowContentBridge`
   覆盖整条任务栏），面板作为兄弟子窗口被完全遮住 —— 表现为「任务栏小窗彻底不显示」，主面板不受影响。
 - 原生 Win11 结构下走 `src/UI/Helpers/TaskbarStrategyNativeWin11.cs`：`Attach` 先 `SetParent(form, 0)` 退回顶层窗口再
-  `ApplyTopLevelWindowStyle`（清 `WS_CHILD`、补 `WS_VISIBLE|WS_CLIPSIBLINGS`），`SetPosition` 恒用 `HWND_TOPMOST`（任务栏本身置顶，
-  非置顶浮层会被压住）+`SWP_NOACTIVATE|SWP_SHOWWINDOW`，`GetExpectedParent` 返回 `IntPtr.Zero`（永远不挂在任务栏下）。
+  `ApplyTopLevelWindowStyle`（清 `WS_CHILD`、补 `WS_VISIBLE|WS_CLIPSIBLINGS`），`GetExpectedParent` 返回 `IntPtr.Zero`（永远不挂在任务栏下）。
+  `SetPosition` 只在窗口还**不是置顶**（`WS_EX_TOPMOST` 未置位）时用 `HWND_TOPMOST`；已经是置顶窗口时改用
+  `SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW` 只改位置尺寸、**绝不再传 `HWND_TOPMOST`**——实测对已置顶窗口重发
+  `HWND_TOPMOST` 会把它重新插到同层置顶窗口最上面，每 Tick 一次就会把面板压到 Windows 任务栏自己的右键菜单
+  （`#32768`，同样在置顶层）之上。需要重新置顶时交给 `TaskbarZOrderGuard.EnsureOnTop`。
+  `TaskbarZOrderGuard.IsLikelyCovered` 对顶层浮层要沿 `GW_HWNDPREV` 扫描整条链（上限 32）：跳过不可见/最小化/本 PID 窗口，面板是置顶窗而上面遇到非置顶窗口即停止；只有**可见、置顶、与面板矩形相交的 shell 宿主**（`Shell_TrayWnd`/`Shell_SecondaryTrayWnd`/`Windows.UI.Core.CoreWindow`/`XamlExplorerHostIslandWindow`/`MultitaskingViewFrame`）才算遮挡，右键菜单（`#32768`）和其它置顶浮窗属于合法在上、不能抬面板压它。WS_CHILD 挤占式保留原来的单兄弟相交判断。前台变化钩子立即 `BeginInvoke(EnsureVisible)` 之外再用一次性 WinForms Timer 在 300ms 后补查一次（Explorer 往往先切前台再把任务栏抬上置顶，立刻查会扑空）；Tick 里的兜底保留。
   浮层位置由 `TaskbarBizHelper.UpdatePlacement` 自己按屏幕算：`alignLeft = _cfg.TaskbarAlignLeft && (sysCentered || _isNativeWin11)`，
   原生结构下不要求系统居中也允许左对齐。**不要试图在原生 Win11 上用 `SetParent` 挂到任务栏**，必然被 XAML 合成层遮住。
 - **子窗口探测不要用 `FindWindowEx`**：ExplorerPatcher 改造过的任务栏里 `FindWindowEx(rebar, 0, "MSTaskSwWClass", null)`
@@ -173,6 +177,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
   固定用 `.` 作小数点，InvariantCulture）。**不要写 `((int)get()).ToString()`**——上限是 float，强转会吃掉小数
   （12.6 → 12、1.6 → 1）；**也不要直接 `ToString()`**——float 转 double 会带出 `9.10000038146973` 这种尾巴。
   `AddInt` 是 int 语义、保持 `ToString()` 即可；`AddDouble` 与硬件校准区（`AddCalib`）已经用它。
+- 设置页滚动容器（`SettingsForm` 内容区与 6 个设置页共用的 `src/UI/Controls/LiteUI.cs` 的 `BufferedPanel`）：
+  **不要叠 `WS_EX_COMPOSITED`**（拖动滚动条时整窗停在按下帧、且动态切换嵌套控件可见性会报 "Unable to set Win32 parent"），
+  也**不要重写 `WM_ERASEBKGND` 拦截**（`AllPaintingInWmPaint` 下基类本就忽略背景擦除，旧拦截冗余）。
+  `BufferedPanel` 的 `AutoScroll` setter 在 `base.AutoScroll = value` 后对 true 强制 `SetScrollState(ScrollStateFullDrag, true)`，
+  并在 `WndProc` 调 `base.WndProc` 之后、收到 `WM_SETTINGCHANGE(0x001A)` 且 `AutoScroll` 为真时再次强制——本机实测
+  `SPI_GETDRAGFULLWINDOWS=0`（即使注册表 `DragFullWindows=1`），WinForms 默认只在松手时滚动，表现为「拖动时只有滑块动、内容不跟着走」。
+  `PluginPage` 的旧 `SafeBufferedPanel` 克隆已删除，统一复用 `BufferedPanel`；设置页不要再另建自己的滚动容器实现。
 - 刷新率只有一处约束：任何把 `Settings.RefreshMs` 当定时器间隔的地方都必须走 `src/Core/RefreshRate.cs`，
   不要在调用点各自写死上下限。主面板用 `ForMainPanel`（≥80 ms）、任务栏用 `ForTaskbar`（≥60 ms）、
   网页推送用 `ForWebBroadcast`（没有 60/80 ms 的历史下限，直接 clamp 到 [100, 10000]）。

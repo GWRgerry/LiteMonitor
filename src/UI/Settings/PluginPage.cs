@@ -19,34 +19,15 @@ namespace LiteMonitor.src.UI.SettingsPage
         // Track modified instances for batch restart on Save
         private HashSet<string> _modifiedInstanceIds = new HashSet<string>();
 
-        // [Fix] Custom Panel without WS_EX_COMPOSITED to prevent "Unable to set Win32 parent" crash
-        // when dynamically toggling visibility of deeply nested controls.
-        private class SafeBufferedPanel : Panel
-        {
-            public SafeBufferedPanel()
-            {
-                this.DoubleBuffered = true;
-                this.SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-                this.UpdateStyles();
-            }
-            protected override void WndProc(ref Message m)
-            {
-                if (m.Msg == 0x0014) // WM_ERASEBKGND
-                {
-                    m.Result = (IntPtr)1;
-                    return;
-                }
-                base.WndProc(ref m);
-            }
-        }
-
         public PluginPage()
         {
             this.BackColor = UIColors.MainBg;
             this.Dock = DockStyle.Fill;
             this.Padding = new Padding(0);
 
-            _container = new SafeBufferedPanel 
+            // 统一使用 BufferedPanel：同样不带 WS_EX_COMPOSITED（避免动态切换嵌套控件可见性时
+            // "Unable to set Win32 parent" 崩溃），并共享拖动滚动条时的实时滚动修复。
+            _container = new BufferedPanel
             { 
                 Dock = DockStyle.Fill, 
                 AutoScroll = true, 
