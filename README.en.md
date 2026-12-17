@@ -17,7 +17,7 @@ Supports horizontal/vertical/taskbar/web display, system-following themes, multi
 
 ## 📦 Download & Installation
 
-> 🟢 This fork currently has no official Release or uploaded build artifacts; build from source. [GitHub Actions](https://github.com/GWRgerry/LiteMonitor/actions) is used for build and regression verification only.
+> 🟢 Self-use builds for this fork are published on [GitHub Releases](https://github.com/GWRgerry/LiteMonitor/releases) (personal fork builds, not official upstream releases); you can also build from source. [GitHub Actions](https://github.com/GWRgerry/LiteMonitor/actions) is used for build and regression verification.
 > Original upstream downloads: [Diorser/LiteMonitor Releases](https://github.com/Diorser/LiteMonitor/releases)
 
 1. Requirements: Windows 10 / 11 x64, .NET 8 runtime (or build from source)

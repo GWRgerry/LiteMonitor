@@ -17,7 +17,7 @@
 
 ## 📦 下载与安装
 
-> 🟢 当前 fork 尚未发布正式 Release，也未上传构建产物；请从源码构建，[GitHub Actions](https://github.com/GWRgerry/LiteMonitor/actions) 仅用于构建与回归验证。
+> 🟢 当前 fork 的自用构建包通过 [GitHub Releases](https://github.com/GWRgerry/LiteMonitor/releases) 提供（个人自用 fork 构建，非上游官方发布）；也可以从源码构建。[GitHub Actions](https://github.com/GWRgerry/LiteMonitor/actions) 用于构建与回归验证。
 > 上游原版下载：[Diorser/LiteMonitor Releases](https://github.com/Diorser/LiteMonitor/releases)
 
 1. 系统要求：Windows 10 / 11 x64，需安装 .NET 8 运行时（或自行构建）
