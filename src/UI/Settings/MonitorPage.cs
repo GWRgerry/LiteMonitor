@@ -13,6 +13,11 @@ namespace LiteMonitor.src.UI.SettingsPage
     public class MonitorPage : SettingsPageBase
     {
         private Panel _container;
+        private Panel _containerBar;
+        private bool _mainViewBuilt = false;
+        private bool _barViewBuilt = false;
+        private string _mainViewSig = "";
+        private string _barViewSig = "";
         private bool _isLoaded = false;
         private bool _isTaskbarTab = false;
         private string _lastDataSignature = ""; // ★★★ 性能优化：数据指纹
@@ -43,17 +48,26 @@ namespace LiteMonitor.src.UI.SettingsPage
             this.Dock = DockStyle.Fill;
             this.Padding = new Padding(0);
 
-            _container = new BufferedPanel
-            {
-                Dock = DockStyle.Fill,
-                AutoScroll = true,
-                Padding = UIUtils.S(new Padding(20, 5, 20, 0))
-            };
+            _container = CreateListPanel();
+            _containerBar = CreateListPanel();
+            _containerBar.Visible = false;
             this.Controls.Add(_container);
+            this.Controls.Add(_containerBar);
 
             InitHeader();
-            this.Controls.SetChildIndex(_container, 0); 
+            this.Controls.SetChildIndex(_container, 0);
+            this.Controls.SetChildIndex(_containerBar, 1);
         }
+
+        private Panel CreateListPanel() => new BufferedPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            Padding = UIUtils.S(new Padding(20, 5, 20, 0))
+        };
+
+        /// <summary>当前标签对应的列表容器。主界面用 _container（保留给回归反射使用），任务栏页用 _containerBar。</summary>
+        private Panel ActiveListPanel => _isTaskbarTab ? _containerBar : _container;
 
         private void InitHeader()
         {
@@ -148,7 +162,14 @@ namespace LiteMonitor.src.UI.SettingsPage
         {
             if (_isTaskbarTab == toTaskbarMode && _isLoaded) return;
             
-            if (_isLoaded) SaveToWorkingList(); 
+            bool leavingMode = _isTaskbarTab;
+            if (_isLoaded)
+            {
+                // 把当前标签的编辑写回 _workingList；该标签自身的控件已经是最新状态，
+                // 刷新它的签名，切回来时可以直接复用缓存视图，不再整页重建。
+                SaveToWorkingList();
+                RefreshViewSignature(leavingMode);
+            }
 
             _isTaskbarTab = toTaskbarMode;
 
@@ -162,9 +183,9 @@ namespace LiteMonitor.src.UI.SettingsPage
                 _chkLinkHorizontal.Checked = Config.HorizontalFollowsTaskbar;
 
             _tabPanel.Width++; _tabPanel.Width--; 
-            
-            // 切换 Tab 时必须刷新，因为显示模式变了
-            ReloadList();
+            UpdateHeaderLayout();
+            if (_workingList != null) EnsureActiveView();
+            else SetActivePanelVisibility();
         }
 
         // ★★★ 性能优化核心：按需加载 ★★★
@@ -209,7 +230,10 @@ namespace LiteMonitor.src.UI.SettingsPage
             }
 
             _lastDataSignature = currentSig;
-            ReloadList();
+            // 配置内容变了，两个标签的缓存视图都作废，按需重建当前标签即可。
+            _mainViewBuilt = false;
+            _barViewBuilt = false;
+            EnsureActiveView();
             
             _isLoaded = true;
         }
@@ -250,20 +274,119 @@ namespace LiteMonitor.src.UI.SettingsPage
             return sb.ToString();
         }
 
+        /// <summary>强制重建当前标签的列表（例如「只显示已启用项」筛选切换、外部数据失效）。</summary>
         private void ReloadList()
         {
-            if (_container == null || _container.IsDisposed) return;
-            
-            _container.SuspendLayout();
-            
-            try 
+            if (_workingList == null || _container == null || _container.IsDisposed || _containerBar == null || _containerBar.IsDisposed) return;
+            bool taskbar = _isTaskbarTab;
+            BuildView(ActiveListPanel, taskbar);
+            SetViewBuilt(taskbar, ComputeViewSignature(taskbar));
+            SetActivePanelVisibility();
+            _isLoaded = true;
+        }
+
+        /// <summary>
+        /// 标签切换只做显示/隐藏：两个标签各自保留一份视图，签名未变就直接复用；
+        /// 只有首次进入或数据真的变了才重建目标视图。
+        /// 旧实现每次切换都会 Dispose 当前视图再重建目标视图，可见窗口下要 1~2.5 秒。
+        /// </summary>
+        private void EnsureActiveView()
+        {
+            if (_workingList == null || _container == null || _container.IsDisposed || _containerBar == null || _containerBar.IsDisposed) return;
+            bool taskbar = _isTaskbarTab;
+            string sig = ComputeViewSignature(taskbar);
+            bool built = taskbar ? _barViewBuilt : _mainViewBuilt;
+            string prev = taskbar ? _barViewSig : _mainViewSig;
+            if (!built || !string.Equals(sig, prev, StringComparison.Ordinal))
+            {
+                var panel = taskbar ? _containerBar : _container;
+                // 先在隐藏状态下构建完，再整块显示：避免可视状态下逐控件创建句柄、反复布局造成数秒卡顿与闪烁。
+                panel.Visible = false;
+                BuildView(panel, taskbar);
+                SetViewBuilt(taskbar, sig);
+            }
+            SetActivePanelVisibility();
+        }
+
+        private void SetViewBuilt(bool taskbarMode, string sig)
+        {
+            if (taskbarMode) { _barViewBuilt = true; _barViewSig = sig; }
+            else { _mainViewBuilt = true; _mainViewSig = sig; }
+        }
+
+        private void RefreshViewSignature(bool taskbarMode)
+        {
+            // 离开的标签刚把编辑写回 _workingList，但它的现有控件已经是最新状态；
+            // 刷新签名可让切回来时直接复用，不必因为刚才的编辑整页重建。
+            if (taskbarMode) { if (_barViewBuilt) _barViewSig = ComputeViewSignature(true); }
+            else { if (_mainViewBuilt) _mainViewSig = ComputeViewSignature(false); }
+        }
+
+        private void SetActivePanelVisibility()
+        {
+            if (_container != null) _container.Visible = !_isTaskbarTab;
+            if (_containerBar != null) _containerBar.Visible = _isTaskbarTab;
+        }
+
+        /// <summary>视图签名只包含该标签实际显示的字段和顺序，避免另一标签的编辑让它误重建。</summary>
+        private string ComputeViewSignature(bool taskbarMode)
+        {
+            if (_workingList == null) return "null";
+            var sb = new System.Text.StringBuilder();
+            if (taskbarMode)
+            {
+                sb.Append("T|").Append(_chkOnlyVisible.Checked ? '1' : '0');
+                IEnumerable<MonitorItemConfig> items = _workingList
+                    .Where(x => !MultiDeviceKeys.IsMultiDeviceKey(x.Key))
+                    .OrderBy(x => x.TaskbarSortIndex)
+                    .ThenBy(x => x.SortIndex);
+                if (_chkOnlyVisible.Checked) items = items.Where(x => x.VisibleInTaskbar);
+                foreach (var x in items)
+                {
+                    sb.Append('|').Append(x.Key)
+                      .Append(':').Append(x.VisibleInTaskbar ? '1' : '0')
+                      .Append(':').Append(x.TaskbarBreakAfter ? '1' : '0')
+                      .Append(':').Append(MetricLabelResolver.ResolveShortLabel(x))
+                      .Append(':').Append(x.UnitTaskbar ?? "null");
+                }
+            }
+            else
+            {
+                sb.Append('M');
+                if (Config?.GroupAliases != null)
+                {
+                    foreach (var kv in Config.GroupAliases.OrderBy(k => k.Key, StringComparer.Ordinal))
+                        sb.Append("|A:").Append(kv.Key).Append('=').Append(kv.Value);
+                }
+                var items = _workingList.OrderBy(x => x.SortIndex);
+                foreach (var g in items.GroupBy(x => x.UIGroup))
+                {
+                    sb.Append("|G:").Append(g.Key);
+                    foreach (var x in g)
+                    {
+                        sb.Append('|').Append(x.Key)
+                          .Append(':').Append(x.VisibleInPanel ? '1' : '0')
+                          .Append(':').Append(MetricLabelResolver.ResolveLabel(x))
+                          .Append(':').Append(x.UnitPanel ?? "null");
+                    }
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>按指定标签把 _workingList 构建成控件树（视图构建的唯一实现）。</summary>
+        private void BuildView(Panel panel, bool taskbarMode)
+        {
+            if (panel == null || panel.IsDisposed) return;
+            panel.SuspendLayout();
+            try
             {
                 UpdateLanguageCacheFromWorkingList();
 
-                // 清理旧控件
-                for (int i = _container.Controls.Count - 1; i >= 0; i--)
+                // 清理旧控件（只有该视图首次构建或数据变化时才走到这里）
+                for (int i = panel.Controls.Count - 1; i >= 0; i--)
                 {
-                    var control = _container.Controls[i];
+                    var control = panel.Controls[i];
                     if (control is GroupBlock block)
                     {
                         block.Header.MoveUp -= GroupHeader_MoveUp; block.Header.MoveDown -= GroupHeader_MoveDown;
@@ -273,7 +396,7 @@ namespace LiteMonitor.src.UI.SettingsPage
                     {
                         row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown;
                     }
-                    _container.Controls.RemoveAt(i);
+                    panel.Controls.RemoveAt(i);
                     control.Dispose();
                 }
 
@@ -283,13 +406,13 @@ namespace LiteMonitor.src.UI.SettingsPage
                 var spacer = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(30), BackColor = Color.Transparent };
                 controlsToAdd.Add(spacer);
 
-                if (_isTaskbarTab)
+                if (taskbarMode)
                 {
                     // [Fix] Taskbar sort fallback to Global SortIndex if TaskbarSortIndex is 0 (or equal)
                     // [多设备] 额外显卡/网卡/硬盘（GPU2.* / NET2.* / DISK2.*）按设计不进任务栏，
                     // 这里直接排除，免得列出一堆勾了也不生效的项。
                     var items = _workingList
-                        .Where(x => !LiteMonitor.src.Core.MultiDeviceKeys.IsMultiDeviceKey(x.Key))
+                        .Where(x => !MultiDeviceKeys.IsMultiDeviceKey(x.Key))
                         .OrderBy(x => x.TaskbarSortIndex)
                         .ThenBy(x => x.SortIndex)
                         .ToList();
@@ -308,34 +431,32 @@ namespace LiteMonitor.src.UI.SettingsPage
                 {
                     var items = _workingList.OrderBy(x => x.SortIndex).ToList();
                     var groups = items.GroupBy(x => x.UIGroup);
-                    
+
                     foreach (var g in groups.Reverse())
                     {
                         var block = CreateGroupBlock(g.Key, g.ToList());
                         controlsToAdd.Add(block);
                     }
                 }
-                
-                _container.Controls.AddRange(controlsToAdd.ToArray());
 
-            // 底部提示文案
-            var bottomLabel = new Label 
-            { 
-                Text = LanguageManager.T("Menu.MonitorItemTip"), 
-                AutoSize = true, 
-                ForeColor = UIColors.TextSub, 
-                Font = new Font("Microsoft YaHei UI", 8.5F),
-                Dock = DockStyle.Bottom,
-                Padding = new Padding(0, 25, 20, 10)
-            };
-            _container.Controls.Add(bottomLabel);
+                panel.Controls.AddRange(controlsToAdd.ToArray());
+
+                // 底部提示文案
+                var bottomLabel = new Label
+                {
+                    Text = LanguageManager.T("Menu.MonitorItemTip"),
+                    AutoSize = true,
+                    ForeColor = UIColors.TextSub,
+                    Font = new Font("Microsoft YaHei UI", 8.5F),
+                    Dock = DockStyle.Bottom,
+                    Padding = new Padding(0, 25, 20, 10)
+                };
+                panel.Controls.Add(bottomLabel);
             }
             finally
             {
-                _container.ResumeLayout();
+                panel.ResumeLayout();
             }
-
-            _isLoaded = true;
         }
 
         private void UpdateLanguageCacheFromWorkingList()
@@ -365,7 +486,7 @@ namespace LiteMonitor.src.UI.SettingsPage
 
         private void SyncUIToWorkingList()
         {
-            foreach (Control c in _container.Controls)
+            foreach (Control c in ActiveListPanel.Controls)
             {
                 if (c is MonitorItemRow row) row.SyncToConfig();
                 else if (c is GroupBlock block)
@@ -468,7 +589,7 @@ namespace LiteMonitor.src.UI.SettingsPage
 
                 if (isFiltered)
                 {
-                    var uiRows = _container.Controls.Cast<Control>().Reverse().OfType<MonitorItemRow>().ToList();
+                    var uiRows = ActiveListPanel.Controls.Cast<Control>().Reverse().OfType<MonitorItemRow>().ToList();
                     var newVisibleList = uiRows.Select(r => r.Config).ToList();
                     
                     var fullList = _workingList.OrderBy(x => x.TaskbarSortIndex).ToList();
@@ -506,14 +627,14 @@ namespace LiteMonitor.src.UI.SettingsPage
                 }
                 else
                 {
-                    var uiRows = _container.Controls.Cast<Control>().Reverse().OfType<MonitorItemRow>().ToList();
+                    var uiRows = ActiveListPanel.Controls.Cast<Control>().Reverse().OfType<MonitorItemRow>().ToList();
                     for(int i=0; i<uiRows.Count; i++) uiRows[i].Config.TaskbarSortIndex = i;
                 }
             }
             else
             {
                 int idx = 0;
-                var blocks = _container.Controls.Cast<Control>().Reverse().OfType<GroupBlock>();
+                var blocks = ActiveListPanel.Controls.Cast<Control>().Reverse().OfType<GroupBlock>();
                 foreach (var block in blocks)
                 {
                     string alias = block.Header.InputAlias.Inner.Text.Trim();

@@ -250,7 +250,10 @@ namespace LiteMonitor.src.UI.Controls
 
         public void SyncToConfig()
         {
-            // Name
+            // Name：只在主界面标签里同步。任务栏视图缓存后，隐藏的主界面输入框可能已过时，
+            // 若无条件回写会把用户在另一标签刚改的名称/显示勾选覆盖掉。
+            if (!_isTaskbarMode)
+            {
             string valName = _inputName.Inner.Text; // 不使用 Trim，允许用户输入空格隐藏
             string originalName = LanguageManager.GetOriginal(UIUtils.Intern("Items." + Config.Key));
             
@@ -292,7 +295,11 @@ namespace LiteMonitor.src.UI.Controls
             else
                 Config.UserLabel = valName;
 
-            // Short (TaskbarLabel)
+            }
+
+            // Short (TaskbarLabel)：只在任务栏标签里同步，避免隐藏的任务栏输入框回写覆盖主界面改动。
+            if (_isTaskbarMode)
+            {
             // ★★★ 修复：允许用户输入空格 (" ") 来隐藏标签 ★★★
             string rawShort = _inputShort.Inner.Text;
             string valShort;
@@ -337,6 +344,8 @@ namespace LiteMonitor.src.UI.Controls
             // 无需再次检查，直接使用计算好的 valShort 即可
             // (注意：上方的 if/else 块已经给 Config.TaskbarLabel 赋值了，这里需要移除多余的旧代码)
 
+            }
+
             // ★★★ 核心修改：保存单位逻辑 ★★★
             string rawUnit = _inputUnit.Inner.Text; // 【关键】不使用 Trim()，保留用户输入的空格
             
@@ -370,11 +379,16 @@ namespace LiteMonitor.src.UI.Controls
                     finalVal = val;
             }
 
-            if (_isTaskbarMode) Config.UnitTaskbar = finalVal;
-            else Config.UnitPanel = finalVal;
-
-            Config.VisibleInPanel = _chkPanel.Checked;
-            Config.VisibleInTaskbar = _chkTaskbar.Checked;
+            if (_isTaskbarMode)
+            {
+                Config.UnitTaskbar = finalVal;
+                Config.VisibleInTaskbar = _chkTaskbar.Checked;
+            }
+            else
+            {
+                Config.UnitPanel = finalVal;
+                Config.VisibleInPanel = _chkPanel.Checked;
+            }
         }
     }
 

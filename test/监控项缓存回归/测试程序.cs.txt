@@ -1,0 +1,113 @@
+// 回归：设置页「监控项显示」的主界面/任务栏标签缓存复用，以及跨标签编辑互不覆盖。
+using System.Reflection;
+using System.Windows.Forms;
+using LiteMonitor;
+using LiteMonitor.src.Core;
+using LiteMonitor.src.UI.Controls;
+using LiteMonitor.src.UI.SettingsPage;
+
+internal static class Program
+{
+    const BindingFlags BF = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static;
+    static int passed = 0, failed = 0;
+    static void Check(bool ok, string name)
+    {
+        if (ok) { passed++; } else { failed++; Console.WriteLine("FAIL: " + name); }
+    }
+    static object Field(object o, string name) => o.GetType().GetField(name, BF)!.GetValue(o)!;
+    static void SetField(object o, string name, object? value) => o.GetType().GetField(name, BF)!.SetValue(o, value);
+    static MonitorItemRow? FindRow(Control host, string key)
+    {
+        foreach (Control c in host.Controls)
+        {
+            if (c is MonitorItemRow r && r.Config.Key == key) return r;
+            var found = FindRow(c, key);
+            if (found != null) return found;
+        }
+        return null;
+    }
+    static MonitorItemRow RowIn(Control host, string key) => FindRow(host, key) ?? throw new Exception("row not found: " + key);
+    static TextBox Inner(LiteUnderlineInput input) => input.Inner;
+    static MonitorItemConfig Item(string key, int sort, bool visibleBar = true) => new()
+    {
+        Key = key, SortIndex = sort, TaskbarSortIndex = sort, VisibleInPanel = true, VisibleInTaskbar = visibleBar,
+        UserLabel = "初始名称", TaskbarLabel = "任务栏简称"
+    };
+
+    [STAThread]
+    static void Main()
+    {
+        Application.EnableVisualStyles();
+        UIUtils.ScaleFactor = 1f;
+        LanguageManager.Load("zh");
+        var cfg = new Settings { MonitorItems = new() { Item("CPU.Load", 0), Item("GPU.Load", 1), Item("MEM.Load", 2) } };
+        var page = new MonitorPage();
+        using var form = new Form { ClientSize = new Size(820, 620), StartPosition = FormStartPosition.Manual, Location = new Point(-30000, -30000), ShowInTaskbar = false };
+        page.Dock = DockStyle.Fill;
+        form.Controls.Add(page);
+        SetField(page, "Config", cfg);
+        form.Show();
+        Application.DoEvents();
+        page.OnShow();
+        Application.DoEvents();
+
+        var main = (Panel)Field(page, "_container");
+        var bar = (Panel)Field(page, "_containerBar");
+        var switchTab = typeof(MonitorPage).GetMethod("SwitchTab", BF)!;
+        List<MonitorItemConfig> working() => (List<MonitorItemConfig>)Field(page, "_workingList");
+        MonitorItemConfig Work(string key) => working().First(x => x.Key == key);
+
+        Check(main.Visible && !bar.Visible, "初次进入只显示主界面列表");
+        Check(bar.Controls.Count == 0, "任务栏视图按需构建，进入前不创建");
+        var mainRow = RowIn(main, "CPU.Load");
+        var mainRef = mainRow;
+
+        // 主界面改名后切到任务栏：名称写回工作列表，简称不应被主界面缓存值覆盖。
+        Inner((LiteUnderlineInput)Field(mainRow, "_inputName")).Text = "主界面新名称";
+        switchTab.Invoke(page, new object[] { true });
+        Application.DoEvents();
+        Check(Work("CPU.Load").UserLabel == "主界面新名称", "主界面名称写回工作列表");
+        Check(Work("CPU.Load").TaskbarLabel == "任务栏简称", "切到任务栏保留原简称");
+        Check(!main.Visible && bar.Visible, "切到任务栏显示任务栏列表");
+        Check(main.Controls.Count > 0, "主界面视图保留不销毁");
+        Check(bar.Controls.Count > 0, "任务栏视图首次构建完成");
+        var barRow = RowIn(bar, "CPU.Load");
+        Check(Inner((LiteUnderlineInput)Field(barRow, "_inputShort")).Text == "任务栏简称", "任务栏输入框显示当前简称");
+
+        // 任务栏改简称后切回主界面：简称写回，且主界面复用同一行对象。
+        Inner((LiteUnderlineInput)Field(barRow, "_inputShort")).Text = "任务栏新简称";
+        switchTab.Invoke(page, new object[] { false });
+        Application.DoEvents();
+        Check(Work("CPU.Load").TaskbarLabel == "任务栏新简称", "任务栏简称写回工作列表");
+        Check(Work("CPU.Load").UserLabel == "主界面新名称", "切回主界面不覆盖名称");
+        Check(ReferenceEquals(mainRef, RowIn(main, "CPU.Load")), "切回主界面复用缓存行对象");
+        Check(Inner((LiteUnderlineInput)Field(RowIn(main, "CPU.Load"), "_inputName")).Text == "主界面新名称", "主界面输入框保留新名称");
+
+        // 再次切到任务栏：复用任务栏缓存行，简称保持。
+        switchTab.Invoke(page, new object[] { true });
+        Application.DoEvents();
+        var barRow2 = RowIn(bar, "CPU.Load");
+        Check(ReferenceEquals(barRow, barRow2), "再次切到任务栏复用缓存行对象");
+        Check(Inner((LiteUnderlineInput)Field(barRow2, "_inputShort")).Text == "任务栏新简称", "任务栏输入框保留新简称");
+
+        // 工作数据被外部修改（例如插件同步/字段变化）：目标视图签名失配时必须重建，不能显示旧控件值。
+        Work("CPU.Load").UnitPanel = "个";
+        switchTab.Invoke(page, new object[] { false });
+        Application.DoEvents();
+        var rebuiltMain = RowIn(main, "CPU.Load");
+        Check(!ReferenceEquals(mainRef, rebuiltMain), "视图字段变化时重建目标视图");
+        Check(Inner((LiteUnderlineInput)Field(rebuiltMain, "_inputUnit")).Text == "个", "重建后的主界面显示更新后的单位");
+
+        // 另一标签的编辑不应被隐藏控件的旧值覆盖：任务栏切回后主界面仍保持上一次保存的名称。
+        switchTab.Invoke(page, new object[] { true });
+        Application.DoEvents();
+        switchTab.Invoke(page, new object[] { false });
+        Application.DoEvents();
+        Check(Work("CPU.Load").UserLabel == "主界面新名称", "双标签往返后主界面名称不丢");
+        Check(Work("CPU.Load").TaskbarLabel == "任务栏新简称", "双标签往返后任务栏简称不丢");
+
+        form.Close();
+        Console.WriteLine($"PASS={passed} FAIL={failed}");
+        Environment.ExitCode = failed == 0 ? 0 : 1;
+    }
+}

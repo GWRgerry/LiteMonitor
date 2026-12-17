@@ -32,7 +32,7 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
-- `test/` 下 22 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`多设备键回归`、`多设备标签回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`、`文本指标回归`、`电源唤醒回归`、`渐进刷新回归`。
+- `test/` 下 23 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`多设备键回归`、`多设备标签回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`、`文本指标回归`、`电源唤醒回归`、`渐进刷新回归`、`监控项缓存回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
   `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限；
   `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`），
@@ -81,6 +81,7 @@ dotnet run --project test/设置行宽度回归/设置行宽度回归.csproj -c 
 dotnet run --project test/设置页配色回归/设置页配色回归.csproj -c Release      # 55 项断言
 dotnet run --project test/网页主题回归/网页主题回归.csproj -c Release          # 105 项断言
 dotnet run --project test/电源唤醒回归/电源唤醒回归.csproj -c Release          # 99 项断言
+dotnet run --project test/监控项缓存回归/监控项缓存回归.csproj -c Release        # 18 项断言，需先把主工程 Release 构建好
 ```
 
 - **改 `src/Core` 或 WebServer 的公共代码时注意 `test/反馈核验`**：该工程 `EnableDefaultCompileItems=false`，
@@ -201,6 +202,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
   **额外设备不要加「空闲 N 分钟就停更」的退避**（2026-12-12 实测）：一块盘/一张网卡一旦停更，之后重新有流量也永远不会再被采样，`DISK2.Read`/`NET2.Up` 会永久停在 0，功能等于失效。不唤醒休眠设备的诉求由 `enabled.Contains(index)` 承担——**没勾选的设备一个都不碰，并且必须 `return false` 交回调用方的原有退避逻辑**，返回 `true` 会让它既不走额外采集也不走慢速扫描、读数永久停更。首选网卡分支调 `ProcessExtraNetwork(hw, cfg, allowUpdate: false)` 只登记序号，**绝不能再 `hw.Update()` 一次**——LHM 的 Throughput 是「字节差/时间差」，二次采样间隔≈0 会把刚读到的速率打成 0。
   **序号是「去掉首选后的枚举第 N 个」**：`ResolveNetIndex`/`ResolveDiskIndex` 按物理枚举顺序跳过首选设备编号，所以以太网不一定是 NET2。本机实测 5 张网卡里有 2 个「本地连接*」Wi-Fi Direct 虚拟适配器没有被 `_virtualNicKW` 过滤掉，占了序号，导致「以太网」落到 NET5；提权实测 NET5.Up/Down 连续 8 次采样有值（26.6/557KB/s）证明链路正常，只是名字与用户预期不符。要按名字精确指定设备，用 `PreferredNetwork`/`PreferredDisk` 先锁定首选。
 - 多设备标签**不要往 9 份语言包各写 44 个键**：额外显卡/网卡/硬盘的文案由 `src/Core/LanguageManager.cs` 在查表失败后运行时派生（`TryDeriveMultiDeviceText`/`TryParseDeviceToken`/`RenameCategoryWord`）——把编号插在类别词之后（GPU使用率→GPU2使用率），文案本身没有类别词时给 `Items.` 补前缀（显存占用→GPU2显存占用、上传→网络2上传），`Short.` 不补前缀（GCLK 保持原样），编号后紧邻的小写字母要吃掉（俄语 Диска 属格不会变成 Диск3а），西文词拼接要补空格（GPU2 VRAM Use）。`test/多设备标签回归`（365 项）覆盖 9 种语言，改这段逻辑必须跑它。
+- 设置页「监控项显示」的两个标签各自缓存一份列表视图（`src/UI/Settings/MonitorPage.cs` 的 `_container` / `_containerBar`，旧 `_container` 保留给回归反射）。切换 `SwitchTab` 只保存当前标签、刷新签名、切换面板可见性，不再每次 `ReloadList` 销毁重建；首次进入或 `ComputeViewSignature` 发现该标签显示的字段/顺序变化时才重建目标视图。两个标签的输入控件分别对应原生模式字段，`MonitorItemRow.SyncToConfig` 必须按 `_isTaskbarMode` 只回写本标签的字段（主界面：名称/主面板单位/`VisibleInPanel`；任务栏：简称/任务栏单位/`VisibleInTaskbar`），否则缓存后隐藏的旧输入框会覆盖另一标签刚改的值。改这段必须跑 `test/监控项缓存回归`。
 - 多设备项在设置页的落点：`MonitorPage` 的任务栏分支直接排除全部多设备键（任务栏设计上不显示它们），`ThresholdPage` 只列出「用户真勾选了这台设备」的项（`MultiDeviceKeys.IsDeviceItemEnabled`）。**取值层**也要拦：`HardwareValueProvider.GetValue` 的 default 分支入口用 `IsDeviceItemEnabled` 返回 null 并清掉 `_lastValidMap`——网页端按「有没有值」判断是否显示，不拦的话勾了 DISK2 之后未勾选的 DISK3 也会冒出来。
 - 网页卡片网格与折线只有一处配置：`WebUiConfig` 的 `AutoFit`/`GridCols`/`GridRows`/`CardSpans`/`ChartMetrics`/`ChartPoints`，清洗在 `Normalize()`（行列 0..8，跨度必须是 `1x1`..`4x4`，非法项直接丢弃；每卡最多 6 条曲线，**空列表要保留**——它表示「这张卡不画曲线」，与「没配置」不同）。网页侧网格由 `applyGrid()` 写 `--grid-cols/--grid-rows/--card-h` 并打 `html[data-grid='fit'|'fit-scroll'|'manual']`，多线由 `buildChartSvgMulti` 每系列**各自归一化**（量纲不同，共用 y 轴会把小量纲压平）。改这两段 CSS/JS 时**不要压掉窄屏的两条 @media 查询**（`max-width:600px` 上下堆叠、`orientation:landscape and max-height:520px` 双列），否则手机端大号数值会被卡片右边缘裁掉。
 - 网页端整页响应必须带 `Cache-Control: no-store`（`WebSessionManager.SendHttpResponse`）：否则页面改版后浏览器仍拿旧 HTML（旧的 `:root` 默认色与旧 JS），用户会看到「改了没生效」。网页圆环尺寸用 CSS 变量 `--ring-size`（`applyGrid` 在 fit 模式按行高/列宽算出并写入；非 fit 模式移除）。**autoGrid 的两个下限不能随手调小**：`GRID_FIT_COL_FLOOR = 260`、`GRID_FIT_ROW_FLOOR = 180`（低于此圆环与明细会被裁切）；候选列数枚举 1..8，行数 `min(8, ceil(cells/cols) + dashRows)`，打分 `min(cellW/420, cellH/300)` 取最大，都装不下返回 `data-grid='fit-scroll'`。**必须有 hysteresis**：上一次自动选择的 cols/rows 如果现在还装得下（`pCap >= cells && pCellW >= 260 && pCellH >= 180`）就沿用，否则 `/api/snapshot` 卡片数在 7/8 间抖动（CPU.Load 偶发缺失）会让网格每帧重排、卡片忽大忽小。fit 模式 (`html[data-grid='fit']`) 下 `.detail-list .d-lbl` 必须 `white-space: nowrap`，否则窄卡里标签被挤成 3 行。
