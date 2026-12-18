@@ -159,7 +159,8 @@ namespace LiteMonitor.src.UI.Helpers
                 topScreen = bottomLimit - _form.Height - _cfg.TaskbarManualOffset - 6;
                 if (topScreen < _taskbarRect.Top) topScreen = _taskbarRect.Top;
 
-                _winHelper.SetPosition(_hTaskbar, leftScreen, topScreen, _taskbarRect.Width, _form.Height);
+                var adjusted = AdjustForBandOcclusion(leftScreen, topScreen, _taskbarRect.Width, _form.Height);
+                _winHelper.SetPosition(_hTaskbar, adjusted.left, adjusted.top, _taskbarRect.Width, _form.Height);
                 return;
             }
 
@@ -214,7 +215,34 @@ namespace LiteMonitor.src.UI.Helpers
                 }
             }
 
-            _winHelper.SetPosition(_hTaskbar, leftScreen, topScreen, panelWidth, _taskbarHeight);
+            var bandAdjusted = AdjustForBandOcclusion(leftScreen, topScreen, panelWidth, _taskbarHeight);
+            _winHelper.SetPosition(_hTaskbar, bandAdjusted.left, bandAdjusted.top, panelWidth, _taskbarHeight);
+        }
+
+        /// <summary>
+        /// 开始菜单展开时 explorer 会把 Shell_TrayWnd 抬到更高的 window band（实测 6），
+        /// 普通顶层窗口（band 1）即使置顶也会被整个任务栏矩形盖住。检测到任务栏 band 高于
+        /// 面板自身时，把浮层沿屏幕法线移到任务栏矩形之外；band 回落即恢复原位。
+        /// 挤占式（Win10 式）挂在 ReBar 下，不适用此规避。
+        /// </summary>
+        private (int left, int top) AdjustForBandOcclusion(int left, int top, int width, int height)
+        {
+            if (_winHelper.UsesInternalLayout || _hTaskbar == IntPtr.Zero || !_form.IsHandleCreated || _taskbarRect.IsEmpty)
+                return (left, top);
+            try
+            {
+                if (!NativeMethods.GetWindowBand(_hTaskbar, out uint taskbarBand)) return (left, top);
+                if (!NativeMethods.GetWindowBand(_form.Handle, out uint panelBand)) return (left, top);
+                if (!TaskbarBandPlacement.NeedsEscape(taskbarBand, panelBand)) return (left, top);
+
+                var screen = Screen.FromRectangle(_taskbarRect);
+                if (screen == null) return (left, top);
+                var proposed = new Rectangle(left, top, width, height);
+                var adjusted = TaskbarBandPlacement.AvoidOcclusion(proposed, _taskbarRect, screen.Bounds, taskbarBand, panelBand);
+                return (adjusted.Left, adjusted.Top);
+            }
+            catch (EntryPointNotFoundException) { return (left, top); }
+            catch (DllNotFoundException) { return (left, top); }
         }
 
         public void BuildVerticalLayout(List<Column> cols)
