@@ -21,9 +21,6 @@ namespace LiteMonitor.src.UI.Helpers
         private int _taskbarHeight = 32;
         private IntPtr _hTaskbar = IntPtr.Zero;
         private IntPtr _hTray = IntPtr.Zero;
-        // 用 shell 结构而不是版本号：ExplorerPatcher 把 Win11 任务栏改成 Win10 式时，
-        // build 仍是 22000+，但右侧预留宽度（timeWidth）不该按 Win11 算。
-        private bool _isNativeWin11;
         
         // 样式相关
         private bool _lastIsLightTheme = false;
@@ -40,7 +37,6 @@ namespace LiteMonitor.src.UI.Helpers
             _form = form;
             _cfg = cfg;
             _winHelper = winHelper;
-            _isNativeWin11 = TaskbarWinHelper.IsNativeWin11;
         }
 
         // =================================================================
@@ -92,9 +88,17 @@ namespace LiteMonitor.src.UI.Helpers
         // =================================================================
         public void FindHandles()
         {
+            IntPtr oldTaskbar = _hTaskbar;
             var handles = _winHelper.FindHandles(_cfg.TaskbarMonitorDevice);
             _hTaskbar = handles.hTaskbar;
             _hTray = handles.hTray;
+            if (_hTaskbar != oldTaskbar)
+            {
+                // 任务栏句柄换代（Explorer 重启 / EP 切换风格）后：
+                // 重新判定布局类型（可能从挤占式切到浮层或反之），并复位挤占基准。
+                _winHelper.RefreshLayoutKind();
+                _winHelper.ResetSqueezeState();
+            }
         }
 
         public bool IsTaskbarValid()
@@ -129,7 +133,7 @@ namespace LiteMonitor.src.UI.Helpers
 
         public void UpdatePlacement(int panelWidth)
         {
-            if (_hTaskbar == IntPtr.Zero) return;
+            if (_hTaskbar == IntPtr.Zero || !TaskbarWinHelper.IsWindow(_hTaskbar)) return;
 
             int leftScreen = _taskbarRect.Left;
             int topScreen;
@@ -168,20 +172,21 @@ namespace LiteMonitor.src.UI.Helpers
             Screen currentScreen = Screen.FromRectangle(_taskbarRect);
             if (currentScreen == null) currentScreen = Screen.PrimaryScreen;
             
-            bool sysCentered = TaskbarWinHelper.IsCenterAligned();
+            bool sysCentered = _winHelper.IsCenterAligned();
             bool isPrimary = currentScreen.Primary;
             
-            int rawWidgetWidth = TaskbarWinHelper.GetWidgetsWidth();      
+            int rawWidgetWidth = _winHelper.GetWidgetsWidth();
             int manualOffset = _cfg.TaskbarManualOffset; 
             int leftModeTotalOffset = rawWidgetWidth + manualOffset;
             int sysRightAvoid = sysCentered ? 0 : rawWidgetWidth;
             int rightModeTotalOffset = sysRightAvoid + manualOffset;
 
             // 原生 Win11 任务栏右侧时钟区更宽，兜底定位时要让开
-            int timeWidth = _isNativeWin11 ? 90 : 0; 
+            bool isNativeWin11 = _winHelper.IsNativeWin11;
+            int timeWidth = isNativeWin11 ? 90 : 0;
             // 左右位置跟设置走。老式任务栏保留原来的「系统居中才左排」约束；
             // 原生 Win11 是浮层，位置自己算，不必要求系统居中（用户可能选左对齐但系统仍居中）。
-            bool alignLeft = _cfg.TaskbarAlignLeft && (sysCentered || _isNativeWin11);
+            bool alignLeft = _cfg.TaskbarAlignLeft && (sysCentered || isNativeWin11);
 
             topScreen = _taskbarRect.Top;
 

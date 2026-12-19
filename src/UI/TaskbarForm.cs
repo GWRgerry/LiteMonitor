@@ -84,6 +84,10 @@ namespace LiteMonitor
         // 冷静期/降级期把右键菜单投递到消息队列时，防止连点重复建菜单。
         private bool _menuPending;
 
+        // 构造阶段可能因 ApplyLayeredStyle 首次创建窗口句柄；构造完成前不把 OnHandleCreated
+        // 当作「句柄被 Explorer 销毁后的重建」来重放样式/挂载。
+        private bool _constructed;
+
         public TaskbarForm(Settings cfg, UIController ui, MainForm mainForm)
         {
             _cfg = cfg;
@@ -123,6 +127,7 @@ namespace LiteMonitor
             // （上一次真实唤醒的 epoch 与本实例无关，真正的新唤醒会让 epoch 再 +1）。
             _handledResumeEpoch = PowerResumeMonitor.ResumeEpoch;
 
+            _constructed = true;
             Tick();
         }
 
@@ -276,6 +281,32 @@ namespace LiteMonitor
             }
 
             base.WndProc(ref m);
+        }
+
+        /// <summary>
+        /// 窗口句柄重建时补回 Win32 状态。Explorer 重启时 ReBar 被销毁会连带销毁挂在它下面的
+        /// 子窗 TaskbarForm；WinForms 之后再次访问 Handle 会静默重建顶层窗口，但不会重放
+        /// SetLayeredWindowAttributes（颜色键）和 SetParent 挂载。这里在重建完成后立刻重放，
+        /// 避免面板变成没有透明键/浮在错误位置的不可见窗口。
+        /// </summary>
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (!_constructed || IsDisposed) return;
+
+            try
+            {
+                _winHelper.ApplyLayeredStyle(_bizHelper.TransparentKey, _cfg.TaskbarClickThrough);
+                if (_bizHelper.IsTaskbarValid())
+                {
+                    _bizHelper.ResetSqueezeState();
+                    _bizHelper.AttachToTaskbar();
+                }
+            }
+            catch (Exception ex)
+            {
+                UiWidthLog.Note("[HANDLE] 句柄重建后重放样式/挂载失败: " + ex.Message);
+            }
         }
 
         private void ShowContextMenu()
@@ -444,6 +475,8 @@ namespace LiteMonitor
 
         private void Tick()
         {
+            if (IsDisposed) return;
+
             // ====================================================================
             // [唤醒冷静期 / 降级节流] 必须放在所有跨进程窗口调用之前
             // ====================================================================
@@ -490,6 +523,17 @@ namespace LiteMonitor
             }
 
             _lastRealTick = now;
+
+            // Explorer 重启 / EP 切换任务栏风格会销毁旧 ReBar，挂在它下面的子窗句柄也随之一并销毁。
+            // 此时不要继续调用 Z 序守卫/主题/定位（访问 Handle 会静默重建顶层窗口却没人重放样式），
+            // 而是等新任务栏就绪后按「重建句柄 → 重放颜色键 → 重新挂载 → 重建布局」整条恢复。
+            // 正常情况下 MainForm 收到 WM_TASKBARCREATED 也会重建整个 TaskbarForm；这是广播
+            // 丢失/延迟时的兜底，二者谁先到都可以。
+            if (!IsHandleCreated)
+            {
+                TryRecoverAfterShellRestart();
+                return;
+            }
 
             // [窗口层] 第一轮 Tick 时窗口句柄已创建，可以安装前台变化监听了（只需装一次）。
             // 之后每次前台窗口变化都会立刻补一次置顶，所以「焦点切到任务栏」「开始菜单展开」
@@ -703,6 +747,48 @@ namespace LiteMonitor
                 // 任何一步失败：记日志 + 让下个 tick 重跑。绝不向外抛（见方法注释）。
                 UiWidthLog.Note("[RESUME] step" + failStep + " 失败: " + ex.Message);
                 _handledResumeEpoch = epoch - 1;
+            }
+        }
+
+        /// <summary>
+        /// 任务栏句柄换代后，面板窗体本身可能还活着但窗口句柄已被连带销毁（WS_CHILD 子窗）。
+        /// 等新 Shell_TrayWnd 出现后再重建句柄，并重放分层样式/挂载/布局/定位。
+        /// 每 2 秒最多尝试一次，避免 Explorer 还没起来时空转；异常只记日志不弹框。
+        /// </summary>
+        private void TryRecoverAfterShellRestart()
+        {
+            if (IsDisposed) return;
+            if ((DateTime.Now - _lastFindHandleTime).TotalSeconds <= 2) return;
+            _lastFindHandleTime = DateTime.Now;
+
+            _bizHelper.FindHandles();
+            if (!_bizHelper.IsTaskbarValid()) return;
+
+            int failStep = 1;
+            try
+            {
+                // 访问 Handle：WinForms 按当前 CreateParams 重建窗口，随后 OnHandleCreated 会重放
+                // WS_EX_LAYERED/颜色键并尝试 Attach。
+                IntPtr hwnd = Handle;
+                if (!IsWindow(hwnd)) return;
+
+                failStep = 2;
+                _bizHelper.AttachToTaskbar();
+                failStep = 3;
+                _bizHelper.UpdateTaskbarRect();
+                failStep = 4;
+                ReloadLayout();
+                failStep = 5;
+                _bizHelper.UpdatePlacement(Width);
+                failStep = 6;
+                _zOrderGuard?.EnsureVisible(force: true);
+                failStep = 7;
+                _tooltipHelper.ReloadMode();
+                UiWidthLog.Note("[SHELL] 面板句柄已重建并重新挂载 (mode=" + _winHelper.LayoutKind + ")");
+            }
+            catch (Exception ex)
+            {
+                UiWidthLog.Note("[SHELL] step" + failStep + " 失败: " + ex.Message);
             }
         }
 

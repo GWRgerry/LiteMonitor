@@ -27,22 +27,29 @@ namespace LiteMonitor
     /// 面板作为它的兄弟子窗口被完全遮住 —— 表现为「任务栏小窗彻底不显示」，主面板不受影响。
     ///
     /// 因此判定顺序改为：
-    /// 1) 装了 ExplorerPatcher 时，以它的 OldTaskbar 设置为准（0=原生 Win11，1=Win10 式，2=EP 的 Win11 式）；
-    /// 2) 没装 EP 时才退回窗口结构 + 版本号兜底。
+    /// 1) Win10 系统（build<22000）自身就是 Win10 式任务栏；
+    /// 2) 装了 ExplorerPatcher 时，以它的 OldTaskbar 设置为准（见下方取值说明，已按 EP 源码校正）；
+    /// 3) 没装 EP 或配置缺失/无效时才退回窗口结构 + 版本号兜底。
     /// </summary>
     public static class TaskbarShellDetector
     {
         /// <summary>ExplorerPatcher 配置注册表路径。</summary>
         public const string EP_REGISTRY_KEY = @"Software\ExplorerPatcher";
 
-        /// <summary>EP 设置：使用 Win10 式任务栏。</summary>
-        public const int EP_OLD_TASKBAR_WIN10 = 1;
+        /// <summary>EP 设置 0：Windows 11 (default)，原生 XAML 任务栏。</summary>
+        public const int EP_STYLE_WIN11_DEFAULT = 0;
 
-        /// <summary>EP 设置：使用原生 Win11 任务栏。</summary>
-        public const int EP_OLD_TASKBAR_NATIVE = 0;
+        /// <summary>EP 设置 1：Windows 10（库存 Win10 任务栏，只在 build 26002 以前可用）。</summary>
+        public const int EP_STYLE_WIN10 = 1;
 
-        /// <summary>EP 设置：使用 EP 自己的 Win11 式任务栏（仍是 XAML 合成）。</summary>
-        public const int EP_OLD_TASKBAR_EP_WIN11 = 2;
+        /// <summary>EP 设置 2：Windows 10 (ExplorerPatcher)，EP 自己的 Win10 式任务栏（可挂子窗口）。</summary>
+        public const int EP_STYLE_WIN10_EXPLORERPATCHER = 2;
+
+        /// <summary>
+        /// EP 的 IsStockWindows10TaskbarAvailable() 边界：x64 上 build 小于 26002 才提供库存 Win10 任务栏。
+        /// build>=26002 时 EP 的 AdjustTaskbarStyleValue 会把残留的 OldTaskbar=1 归一化成 0（原生 Win11）。
+        /// </summary>
+        public const int EP_STOCK_WIN10_TASKBAR_LAST_BUILD = 26001;
 
         /// <summary>
         /// 解析任务栏布局类型。
@@ -57,18 +64,33 @@ namespace LiteMonitor
         public static TaskbarLayoutKind ResolveLayoutKind(bool hasReBarWithTaskList, int osBuild,
             bool epInstalled, int? epOldTaskbar)
         {
-            // 1) EP 装了且明确写了任务栏样式：以它的设置为准。
-            //    原生 Win11 / EP 的 Win11 都是 XAML 合成任务栏，必须走浮层；只有 1 才是 Win10 式结构。
+            // 1) Win10 系统自身（含少量 Win10 风格 shell）：直接按 Win10 式处理。
+            if (osBuild < 22000) return TaskbarLayoutKind.LegacySqueeze;
+
+            // 2) EP 装了且写了合法任务栏样式：以它的设置为准。
+            //    0 = Windows 11 (default) → 原生 XAML 浮层；
+            //    2 = Windows 10 (ExplorerPatcher) → EP 自己的 Win10 式任务栏，应挂 ReBar；
+            //    1 = Windows 10（库存 Win10 任务栏）→ build<26002 是 Win10 式；
+            //        build>=26002 时 EP 自己会把 1 当成 0（stock 任务栏不可用），按原生 Win11。
             if (epInstalled && epOldTaskbar.HasValue)
             {
-                return epOldTaskbar.Value == EP_OLD_TASKBAR_WIN10
-                    ? TaskbarLayoutKind.LegacySqueeze
-                    : TaskbarLayoutKind.NativeWin11;
+                switch (epOldTaskbar.Value)
+                {
+                    case EP_STYLE_WIN10_EXPLORERPATCHER:
+                        return TaskbarLayoutKind.LegacySqueeze;
+                    case EP_STYLE_WIN10:
+                        return osBuild <= EP_STOCK_WIN10_TASKBAR_LAST_BUILD
+                            ? TaskbarLayoutKind.LegacySqueeze
+                            : TaskbarLayoutKind.NativeWin11;
+                    case EP_STYLE_WIN11_DEFAULT:
+                        return TaskbarLayoutKind.NativeWin11;
+                    // 其它未知值视为配置无效，继续走下面的结构/版本兜底。
+                }
             }
 
-            // 2) 没装 EP：结构优先（Win10 及被其它工具改造过的 Win11），版本号兜底。
+            // 3) 没装 EP 或旧设置无效：结构优先（被其它工具改造过的 Win11），版本号兜底。
             if (hasReBarWithTaskList) return TaskbarLayoutKind.LegacySqueeze;
-            return osBuild < 22000 ? TaskbarLayoutKind.LegacySqueeze : TaskbarLayoutKind.NativeWin11;
+            return TaskbarLayoutKind.NativeWin11;
         }
 
         /// <summary>

@@ -79,9 +79,14 @@ namespace LiteMonitor
 
         // ==== 任务栏显示 ====
         private TaskbarForm? _taskbar;
+        // Explorer 重启时 WM_TASKBARCREATED 可能连续来好几条；每次广播 +1 版本号，
+        // 延迟回调只有仍是最新版本才执行，避免多条回调叠着反复销毁/重建面板；
+        // 用户手动 ToggleTaskbar / 关闭主窗口也会 +1，使排队的旧回调作废。
+        private int _taskbarRebuildVersion;
 
         public void ToggleTaskbar(bool show)
         {
+            Interlocked.Increment(ref _taskbarRebuildVersion);
             if (show)
             {
                 if (_taskbar != null && !_taskbar.IsDisposed)
@@ -320,6 +325,40 @@ namespace LiteMonitor
             _bizHelper.RebuildMenus();
         }
 
+        /// <summary>
+        /// Explorer 重启 / ExplorerPatcher 切换风格后，旧 TaskbarForm 可能已被连带销毁，
+        /// 也可能还活着但句柄/父窗已失效。广播后不再无脑等 3 秒叠多重回调和整窗闪烁，
+        /// 而是短暂去抖后重建一次；TaskbarForm 自身的句柄恢复逻辑负责广播丢失/延迟的场景。
+        /// </summary>
+        private void ScheduleTaskbarRebuild()
+        {
+            int version = Interlocked.Increment(ref _taskbarRebuildVersion);
+            try
+            {
+                this.BeginInvoke(new Action(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(600);
+                        if (IsDisposed || version != Volatile.Read(ref _taskbarRebuildVersion)) return;
+
+                        ToggleTaskbar(false);
+                        if (!_cfg.ShowTaskbar) return;
+                        ToggleTaskbar(true);
+                        UiWidthLog.Note("[SHELL] 收到 WM_TASKBARCREATED，已重建任务栏面板");
+                    }
+                    catch (Exception ex)
+                    {
+                        UiWidthLog.Note("[SHELL] 任务栏重建回调失败: " + ex.Message);
+                    }
+                }));
+            }
+            catch (Exception ex)
+            {
+                UiWidthLog.Note("[SHELL] 投递任务栏重建回调失败: " + ex.Message);
+            }
+        }
+
         protected override void WndProc(ref Message m)
         {
             // ---- 电源广播：必须排在这一方法所有分支之前 ----
@@ -343,17 +382,8 @@ namespace LiteMonitor
                 // 必须由主窗口感知并重建 TaskbarForm，才能恢复显示。
                 if (_cfg.ShowTaskbar)
                 {
-                    // 延迟执行，确保 Explorer 初始化基本完成，同时避免阻塞消息泵
-                    this.BeginInvoke(new Action(async () =>
-                    {
-                        try 
-                        {
-                            await Task.Delay(3000); // 等待3秒让Explorer缓口气
-                            ToggleTaskbar(false);   // 彻底销毁旧实例
-                            ToggleTaskbar(true);    // 创建新实例(新实例自带重试机制)
-                        }
-                        catch { }
-                    }));
+                    // 短暂等待 Explorer 把新任务栏树搭好；同批次多条广播按版本号去重。
+                    ScheduleTaskbarRebuild();
                 }
             }
 
@@ -446,6 +476,8 @@ namespace LiteMonitor
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            // 作废已排队但还没执行的任务栏重建回调。
+            Interlocked.Increment(ref _taskbarRebuildVersion);
             // [电源] 必须最先退订：SystemEvents 是静态事件，晚一步就可能带着已释放的 Form 再回调一次
             UnsubscribePowerEvents();
 

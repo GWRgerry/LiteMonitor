@@ -17,6 +17,7 @@ namespace LiteMonitor.src.UI.Helpers
         // 关键句柄
         private IntPtr _hReBar = IntPtr.Zero;
         private IntPtr _hMin = IntPtr.Zero; // MSTaskSwWClass
+        private IntPtr _initializedTaskbar = IntPtr.Zero;
         
         // 状态记录 (用于布局计算和恢复)
         private int _lastSqueezedWidth = -1;
@@ -28,7 +29,9 @@ namespace LiteMonitor.src.UI.Helpers
 
         // 优化配置
         private const int GAP_TOLERANCE = 1; // 容忍 1px 的误差，防止反复重绘造成的闪烁
-        public bool IsReady => _hReBar != IntPtr.Zero && _hMin != IntPtr.Zero;
+        public bool IsReady =>
+            _hReBar != IntPtr.Zero && _hMin != IntPtr.Zero &&
+            IsWindow(_hReBar) && IsWindow(_hMin);
 
         public bool HasInternalLayout => true;
 
@@ -39,7 +42,8 @@ namespace LiteMonitor.src.UI.Helpers
 
         public void Attach(IntPtr taskbarHandle)
         {
-            InitializeHandles(taskbarHandle);
+            if (taskbarHandle == IntPtr.Zero || !IsWindow(taskbarHandle)) return;
+            EnsureHandles(taskbarHandle);
 
             IntPtr targetParent = taskbarHandle;
             // Win10下，为了与系统图标平级且正确遮挡，我们将父窗口设为 ReBarWindow32
@@ -54,14 +58,17 @@ namespace LiteMonitor.src.UI.Helpers
 
         public IntPtr GetExpectedParent(IntPtr taskbarHandle)
         {
+            if (taskbarHandle == IntPtr.Zero || !IsWindow(taskbarHandle)) return IntPtr.Zero;
+            EnsureHandles(taskbarHandle);
             if (IsReady) return _hReBar;
             return taskbarHandle; // 如果初始化失败，回退到 Taskbar
         }
 
         public void SetPosition(IntPtr taskbarHandle, int left, int top, int w, int h, int manualOffset, bool alignLeft)
         {
-            // 确保句柄已初始化
-            if (!IsReady) InitializeHandles(taskbarHandle);
+            if (taskbarHandle == IntPtr.Zero || !IsWindow(taskbarHandle)) return;
+            // 句柄可能被 Explorer 销毁重建：任务栏或内部的 ReBar/任务列表失效时先重新查找。
+            EnsureHandles(taskbarHandle);
 
             if (TryAdjustLayout(w, h, manualOffset, alignLeft, out int win10X, out int win10Y))
             {
@@ -85,6 +92,7 @@ namespace LiteMonitor.src.UI.Helpers
         /// </summary>
         public bool EnsureOnTop()
         {
+            if (_form.IsDisposed || !_form.IsHandleCreated) return false;
             if (!IsWindow(_form.Handle)) return false;
             if (!IsReady) return false;
 
@@ -122,8 +130,27 @@ namespace LiteMonitor.src.UI.Helpers
             _lastVertical = false;
         }
 
-        private void InitializeHandles(IntPtr hTaskbar)
+        private void EnsureHandles(IntPtr hTaskbar)
         {
+            if (hTaskbar == IntPtr.Zero || !IsWindow(hTaskbar))
+            {
+                _hReBar = IntPtr.Zero;
+                _hMin = IntPtr.Zero;
+                _initializedTaskbar = IntPtr.Zero;
+                return;
+            }
+
+            // 同一个任务栏句柄且内部两个窗口都还活着：沿用；否则（含 Explorer 重建了
+            // ReBar/任务列表、或任务栏句柄本身换代）重新枚举，绝不拿旧句柄继续 SetParent。
+            if (_initializedTaskbar == hTaskbar &&
+                _hReBar != IntPtr.Zero && _hMin != IntPtr.Zero &&
+                IsWindow(_hReBar) && IsWindow(_hMin))
+                return;
+
+            _initializedTaskbar = hTaskbar;
+            _hReBar = IntPtr.Zero;
+            _hMin = IntPtr.Zero;
+
             // Win10 结构：Shell_TrayWnd -> ReBarWindow32 -> MSTaskSwWClass
             // 必须用 GetWindow 逐层查找：ExplorerPatcher 改造过的任务栏里，FindWindowEx
             // 跨进程匹配这几个类名会返回 0（实测），会让策略永远停留在 IsReady=false
