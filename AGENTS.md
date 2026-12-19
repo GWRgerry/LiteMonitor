@@ -41,7 +41,7 @@ dotnet build LiteMonitor.sln -c Release
   `任务栏留空列回归` 直接调用 `HorizontalLayout.Build`，验证「换列留空」列不会被压成 0 宽、
   下排为 `Rectangle.Empty`、上排保持顶部对齐，且面板模式不受该标记影响；
   `任务栏策略回归` 覆盖 `TaskbarShellDetector.ResolveLayoutKind` 的 ExplorerPatcher 优先判定
-  （EP 的 `OldTaskbar`=1 才是 Win10 式，0/2 都走原生浮层）与结构/版本兜底，
+  （EP 的 `OldTaskbar`=2 是 Win10 (ExplorerPatcher) 挤占式，0 是原生浮层，1 只在 build<26002 算挤占）与结构/版本兜底，
   `TaskbarPanelWidth.Decide` 的宽度护栏三档（Accept/KeepOld/WaitStable），以及 `TaskbarAlignMigration` 的一次性迁移。
   该工程因要读注册表，目标框架是 `net8.0-windows`（`net8.0` 会报 CA1416）；
   `任务栏双套色回归` 覆盖 `TaskbarCustomColors` 的浅/深两套默认值、按系统深浅取色、「预览另一套」取反、
@@ -71,7 +71,7 @@ dotnet run --project test/刷新率回归/刷新率回归.csproj -c Release     
 dotnet run --project test/校准行布局回归/校准行布局回归.csproj -c Release  # 146 项断言
 dotnet run --project test/任务栏分列回归/任务栏分列回归.csproj -c Release      # 37 项断言
 dotnet run --project test/任务栏留空列回归/任务栏留空列回归.csproj -c Release  # 22 项断言
-dotnet run --project test/任务栏策略回归/任务栏策略回归.csproj -c Release      # 44 项断言
+dotnet run --project test/任务栏策略回归/任务栏策略回归.csproj -c Release      # 48 项断言
 dotnet run --project test/任务栏双套色回归/任务栏双套色回归.csproj -c Release  # 30 项断言
 dotnet run --project test/多设备键回归/多设备键回归.csproj -c Release          # 80 项断言
 dotnet run --project test/多设备标签回归/多设备标签回归.csproj -c Release      # 365 项断言
@@ -129,11 +129,31 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 - 任务栏策略只有一处判定：`src/Core/TaskbarShellDetector.ResolveLayoutKind()`（由 `TaskbarWinHelper.DetectLayoutKind()` 调用），
   结果是 `TaskbarLayoutKind.LegacySqueeze`（Win10 式挤占，面板 `SetParent` 到 ReBarWindow32 下）或 `TaskbarLayoutKind.NativeWin11`（原生浮层）。
   **判定顺序不能改回「只看窗口结构」**：装了 ExplorerPatcher 时以注册表 `HKCU\Software\ExplorerPatcher` 的 `OldTaskbar` 为准——
-  只有 `1` 是 Win10 式，`0`（原生）和 `2`（EP 的 Win11 式）都走浮层；没装 EP 时才退回「`Shell_TrayWnd → ReBarWindow32 →
+  `0` = Windows 11 (default)，原生浮层；`2` = Windows 10 (ExplorerPatcher)，EP 的 Win10 式任务栏（挂 ReBar）；`1` = 库存 Win10 任务栏，
+  只有 build<26002 时可用（EP 的 `AdjustTaskbarStyleValue` 在 build>=26002 会把残留的 1 归一化为 0，按原生浮层处理）；
+  Win10 系统（build<22000）无条件按 Win10 式处理。没装 EP 或配置缺失/无效时才退回「`Shell_TrayWnd → ReBarWindow32 →
   MSTaskSwWClass/MSTaskListWClass` 链存在即 Win10 式，否则 `osBuild < 22000`」。
   原因（2026-12-11 实测）：原生 Win11 任务栏里**同样存在** ReBar→MSTaskSwWClass 这条链，只看结构会把原生 Win11 误判成挤占式，
   面板被挂到 ReBar 下挤压任务列表，而原生 Win11 任务栏是 XAML 合成的（`Windows.UI.Composition.DesktopWindowContentBridge`
   覆盖整条任务栏），面板作为兄弟子窗口被完全遮住 —— 表现为「任务栏小窗彻底不显示」，主面板不受影响。
+  （更早的 1.3.7 基线曾把 0/1/2 语义写反，2026-12-19 对照 EP 官方 GUI 资源与 `AdjustTaskbarStyleValue` 源码修正；
+  `EP_OLD_TASKBAR_*` 常量已改名为 `EP_STYLE_*`，不要再按旧映射改回。）
+  布局类型在当前进程内不是常量：`TaskbarWinHelper` 每个实例保存自己的 `_layoutKind`，
+  `TaskbarBizHelper.FindHandles()` 发现 Shell_TrayWnd 句柄换代时调 `RefreshLayoutKind()` 重探并切换策略、
+  清掉 `GetTaskbarRect` 缓存（缓存键含 hTaskbar），同时 `ResetSqueezeState()`。不要改回 static readonly 缓存或
+  构造时快照 `_isNativeWin11`。Explorer 重启/EP 重启任务栏会销毁挂在 ReBar 下的子窗句柄：`TaskbarForm.OnHandleCreated`
+  负责重放 `ApplyLayeredStyle` 并重新 Attach（`_constructed` 之前跳过）；`Tick` 发现 `!IsHandleCreated` 时不再碰
+  守卫/主题/定位，而是进 `TryRecoverAfterShellRestart()`（每 2s 一次，重建句柄→Attach→UpdateTaskbarRect→ReloadLayout→
+  UpdatePlacement→EnsureVisible→ReloadMode，异常记 `[SHELL]` 日志不外抛）。`MainForm` 收到 `WM_TASKBARCREATED` 后
+  用 `_taskbarRebuildVersion` 版本号去抖（600ms，只保留最后一次；手动 `ToggleTaskbar` 与关闭窗口会作废排队回调），
+  不要改回无去重的 3 秒 `Task.Delay` 回调。
+  **挂载降级（低完整性/权限受限）**：`TaskbarWinHelper.AttachToTaskbar` 在挤占式 `Attach` 后核对
+  `GetParent(form.Handle)` 是否等于策略期望父窗；不等（实测工作区目录带 `Low Mandatory Level` 标签，
+  从其中启动的 exe 也是 Low IL，对 explorer 的 ReBar 调 `SetParent` 返回 `ERROR_ACCESS_DENIED(5)`，
+  Windows 把子窗留在桌面 Progman 下、面板跑到屏幕顶部 `(0,0)`）时，立刻把 `_layoutKind` 改为
+  `NativeWin11`、换用原生浮层策略重新 `Attach` 并清定位缓存；`SetPosition` 收到降级结果当帧返回，
+  下一帧按浮层公式定位。不要让它在低完整性下每帧重试挤占式挂载。真机验证请在 `%TEMP%`（不带 Low 标签）
+  构建/运行，否则会命中这条降级而看不到 Win10 挤占式挂载。
 - 原生 Win11 结构下走 `src/UI/Helpers/TaskbarStrategyNativeWin11.cs`：`Attach` 先 `SetParent(form, 0)` 退回顶层窗口再
   `ApplyTopLevelWindowStyle`（清 `WS_CHILD`、补 `WS_VISIBLE|WS_CLIPSIBLINGS`），`GetExpectedParent` 返回 `IntPtr.Zero`（永远不挂在任务栏下）。
   `SetPosition` 只在窗口还**不是置顶**（`WS_EX_TOPMOST` 未置位）时用 `HWND_TOPMOST`；已经是置顶窗口时改用
@@ -220,4 +240,3 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 
 - 网页端圆环比例由 `pct` 直接驱动（`.ring-svg` **不要**再写 `rotate(-90deg)`，SVG path 本身就是 12 点顺时针）；`<path>` 带 `pathLength='100'`，`stroke-dasharray` 写 `pct 100`；0%/100% 用 `butt` 线帽避免圆点残留。
   网页历史折线按**时间窗口**裁剪：`WebUiConfig.ChartWindowMinutes`（默认 5，Normalize 夹 1..120）只画 `[now - 窗口, now]` 内的点，`ChartPoints` 降级为「采样点上限」保护；`chartHistory` 存 `{t,v}`，图例/卡片标注「最近 N 分钟」。深色默认背景为纯黑 `#000000`（`WebUiConfig.Bg`、`WebThemePalette.Palette.Bg`、`WebPageContent` 的 `:root`/`UI_DEFAULTS` 三处必须一致），次要文字 `#a1a1aa`（纯黑上对比度 8.19:1，旧的 `#71717a` 只有 4.35:1 不达标）。
-

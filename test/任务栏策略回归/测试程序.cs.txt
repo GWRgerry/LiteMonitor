@@ -158,15 +158,30 @@ Check("迁移后用户选择永不被覆盖", respectsUser);
 // 1.5 ExplorerPatcher 场景：以 EP 的 OldTaskbar 为准，结构探测退居其次
 //    背景：原生 Win11 下 Shell_TrayWnd 里同样有 ReBarWindow32 → MSTaskSwWClass，
 //    只看结构会把原生 Win11 误判成 Win10 式，面板被 SetParent 到 ReBar 后遭 XAML 合成层遮挡（用户报的「完全不显示」）。
-CheckEq("EP 装且 OldTaskbar=1（Win10 式）+ 有 ReBar → Win10 策略",
+//    取值按 EP 官方 GUI 资源校正（2026-12-19 核对 EP 源码）：
+//      0 = Windows 11 (default)，1 = Windows 10（库存任务栏，build<26002 才可用），
+//      2 = Windows 10 (ExplorerPatcher)。本机 build 26300 只有 0 和 2 两个选项。
+CheckEq("EP 装且 OldTaskbar=2（Windows 10 ExplorerPatcher）+ 有 ReBar → Win10 挤占策略",
     TaskbarLayoutKind.LegacySqueeze,
-    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, TaskbarShellDetector.EP_OLD_TASKBAR_WIN10));
-CheckEq("EP 装且 OldTaskbar=0（原生）+ 有 ReBar → 必须走原生浮层（核心回归）",
+    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, TaskbarShellDetector.EP_STYLE_WIN10_EXPLORERPATCHER));
+CheckEq("EP 装且 OldTaskbar=0（Windows 11 default）+ 有 ReBar → 必须走原生浮层（核心回归）",
     TaskbarLayoutKind.NativeWin11,
-    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, TaskbarShellDetector.EP_OLD_TASKBAR_NATIVE));
-CheckEq("EP 装且 OldTaskbar=2（EP Win11 式）→ 原生浮层",
+    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, TaskbarShellDetector.EP_STYLE_WIN11_DEFAULT));
+CheckEq("EP 装且 OldTaskbar=1 + build 26001（库存 Win10 任务栏可用）→ Win10 挤占策略",
+    TaskbarLayoutKind.LegacySqueeze,
+    TaskbarShellDetector.ResolveLayoutKind(true, 26001, true, TaskbarShellDetector.EP_STYLE_WIN10));
+CheckEq("EP 装且残留 OldTaskbar=1 + build 26002（stock 不可用，EP 归一化为 0）→ 原生浮层",
     TaskbarLayoutKind.NativeWin11,
-    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, TaskbarShellDetector.EP_OLD_TASKBAR_EP_WIN11));
+    TaskbarShellDetector.ResolveLayoutKind(true, 26002, true, TaskbarShellDetector.EP_STYLE_WIN10));
+CheckEq("EP 装且 OldTaskbar=1 + build 26300（本机）→ 原生浮层",
+    TaskbarLayoutKind.NativeWin11,
+    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, TaskbarShellDetector.EP_STYLE_WIN10));
+CheckEq("Win10 build（19045）即使 EP 写 0/2 也按 Win10 挤占策略",
+    TaskbarLayoutKind.LegacySqueeze,
+    TaskbarShellDetector.ResolveLayoutKind(true, 19045, true, TaskbarShellDetector.EP_STYLE_WIN11_DEFAULT));
+CheckEq("EP 装但写未知取值 99 + 有 ReBar → 退回结构判定（Win10 策略）",
+    TaskbarLayoutKind.LegacySqueeze,
+    TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, 99));
 CheckEq("EP 装但没写 OldTaskbar + 有 ReBar → 退回结构判定（Win10 策略）",
     TaskbarLayoutKind.LegacySqueeze,
     TaskbarShellDetector.ResolveLayoutKind(true, 26300, true, null));
@@ -187,9 +202,9 @@ try
     var (epInstalled, epOldTaskbar) = TaskbarShellDetector.ReadExplorerPatcherSetting();
     // 取值只允许三档，其余视为无效配置
     if (epInstalled && epOldTaskbar.HasValue &&
-        epOldTaskbar.Value != TaskbarShellDetector.EP_OLD_TASKBAR_WIN10 &&
-        epOldTaskbar.Value != TaskbarShellDetector.EP_OLD_TASKBAR_NATIVE &&
-        epOldTaskbar.Value != TaskbarShellDetector.EP_OLD_TASKBAR_EP_WIN11) readOk = false;
+        epOldTaskbar.Value != TaskbarShellDetector.EP_STYLE_WIN11_DEFAULT &&
+        epOldTaskbar.Value != TaskbarShellDetector.EP_STYLE_WIN10 &&
+        epOldTaskbar.Value != TaskbarShellDetector.EP_STYLE_WIN10_EXPLORERPATCHER) readOk = false;
 }
 catch { readOk = false; }
 Check("ReadExplorerPatcherSetting 不抛异常且取值合法", readOk);

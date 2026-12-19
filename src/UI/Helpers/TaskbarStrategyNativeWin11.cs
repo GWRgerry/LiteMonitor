@@ -34,20 +34,23 @@ namespace LiteMonitor.src.UI.Helpers
 
         public void Attach(IntPtr taskbarHandle)
         {
+            if (_form.IsDisposed) return;
+            IntPtr hwnd = _form.Handle;
             // 关键：必须确保窗口不是任务栏的子窗口。
             // 从 Win10 式（EP 切过一次）热切到原生 Win11 时，窗口可能还挂在旧 ReBar 上，
             // 这里主动 SetParent(IntPtr.Zero) 脱离，恢复成顶层窗口才会显示在合成层之上。
-            if (GetParent(_form.Handle) != IntPtr.Zero)
+            if (GetParent(hwnd) != IntPtr.Zero)
             {
-                SetParent(_form.Handle, IntPtr.Zero);
+                SetParent(hwnd, IntPtr.Zero);
             }
 
             // 顶层窗口需要这些样式：去掉 WS_CHILD，保留 WS_VISIBLE 与层叠/工具窗扩展样式。
-            ApplyTopLevelWindowStyle(_form.Handle);
+            ApplyTopLevelWindowStyle(hwnd);
         }
 
         public void SetPosition(IntPtr taskbarHandle, int left, int top, int w, int h, int manualOffset, bool alignLeft)
         {
+            if (_form.IsDisposed || !_form.IsHandleCreated) return;
             // left/top 已是屏幕绝对坐标（TaskbarBizHelper 算好并含 manualOffset），这里直接摆。
             // 位置 / 尺寸照常更新，但只有面板还不是置顶窗口时才用 HWND_TOPMOST 把它抬进置顶层；
             // 已经在置顶层时改用 SWP_NOZORDER。实测 SetWindowPos(已置顶窗口, HWND_TOPMOST, ...)
@@ -83,6 +86,7 @@ namespace LiteMonitor.src.UI.Helpers
         /// </summary>
         public bool EnsureOnTop()
         {
+            if (_form.IsDisposed || !_form.IsHandleCreated) return false;
             if (!IsWindow(_form.Handle)) return false;
 
             SetWindowPos(_form.Handle, HWND_TOPMOST, 0, 0, 0, 0,
