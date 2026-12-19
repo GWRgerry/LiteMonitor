@@ -120,8 +120,6 @@ namespace LiteMonitor.src.UI.Helpers
         [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool IsWindowEnabled(IntPtr hWnd);
         [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool EnableWindow(IntPtr hWnd, bool bEnable);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-        /// <summary>读取窗口所在 window band（Win8.1+；普通应用只能读，不能改）。</summary>
-        [DllImport("user32.dll")] public static extern bool GetWindowBand(IntPtr hWnd, out uint pdwBand);
         [DllImport("user32.dll", SetLastError = true)]
         public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc,
             WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);

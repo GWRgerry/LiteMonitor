@@ -94,7 +94,7 @@ namespace LiteMonitor
             // 初始化组件
             _winHelper = new TaskbarWinHelper(this);
             _bizHelper = new TaskbarBizHelper(this, _cfg, _winHelper);
-            _zOrderGuard = new TaskbarZOrderGuard(this, _winHelper, RefreshBandPlacement);
+            _zOrderGuard = new TaskbarZOrderGuard(this, _winHelper);
 
             // 窗体属性
             FormBorderStyle = FormBorderStyle.None;
@@ -183,17 +183,6 @@ namespace LiteMonitor
                 _bizHelper.UpdatePlacement(Width);
             }
             Invalidate();
-        }
-
-        /// <summary>
-        /// 前台窗口变化后立刻按当前 band 重新落位：开始菜单展开会把任务栏抬到
-        /// 更高 band，不能等下一个 Tick 才把面板挪出被遮区域；band 回落时也立刻复位。
-        /// </summary>
-        private void RefreshBandPlacement()
-        {
-            if (!IsHandleCreated || IsDisposed) return;
-            if (PowerResumeMonitor.IsInCooldown) return;
-            _bizHelper.UpdatePlacement(Width);
         }
 
         protected override void Dispose(bool disposing)

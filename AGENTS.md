@@ -32,7 +32,7 @@ dotnet build LiteMonitor.sln -c Release
 
 ## 测试
 
- - `test/` 下 24 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`任务栏避让回归`、`多设备键回归`、`多设备标签回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`、`文本指标回归`、`电源唤醒回归`、`渐进刷新回归`、`监控项缓存回归`。
+- `test/` 下 23 个手工回归工程不在 sln 里：`反馈核验`、`发版审查`、`安全修复回归`、`节假日回退`、`电池回归`、`每核占用回归`、`刷新率回归`、`校准行布局回归`、`任务栏分列回归`、`任务栏留空列回归`、`任务栏策略回归`、`任务栏双套色回归`、`多设备键回归`、`多设备标签回归`、`主题跟随回归`、`着色规则回归`、`网页主题回归`、`设置行宽度回归`、`设置页配色回归`、`文本指标回归`、`电源唤醒回归`、`渐进刷新回归`、`监控项缓存回归`。
 - `电池回归` 覆盖 `BatteryReader`/`BatteryDevice` 的布局解析、百分比/功率换算、缓存与失败自愈；
   `刷新率回归` 覆盖 `RefreshRate` 的常量、夹取边界与三种用途下限；
   `校准行布局回归` 覆盖 `LiteSettingsItem` 的标签/控件不重叠不变量（`Label.Right <= ctrl.Left`），
@@ -46,8 +46,6 @@ dotnet build LiteMonitor.sln -c Release
   该工程因要读注册表，目标框架是 `net8.0-windows`（`net8.0` 会报 CA1416）；
   `任务栏双套色回归` 覆盖 `TaskbarCustomColors` 的浅/深两套默认值、按系统深浅取色、「预览另一套」取反、
   非法十六进制回落与 `ParseColor`/`IsValidHex` 边界；
-  `任务栏避让回归` 覆盖 `TaskbarBandPlacement` 的 band 判定与底/顶/左/右任务栏的移出几何
-  （`AvoidOcclusion` 纯函数，20 项断言）；
   `多设备标签回归` 覆盖 `LanguageManager` 的多设备文案派生（9 种语言：首选文案不变、额外设备不退回裸键名、
   组标题带编号且 emoji 不重复、`Short.` 保持原样、西文拼词补空格、俄语词尾不被编号插断），
   需要把 `resources/lang/*.json` 复制到输出目录；
@@ -75,7 +73,6 @@ dotnet run --project test/任务栏分列回归/任务栏分列回归.csproj -c 
 dotnet run --project test/任务栏留空列回归/任务栏留空列回归.csproj -c Release  # 22 项断言
 dotnet run --project test/任务栏策略回归/任务栏策略回归.csproj -c Release      # 44 项断言
 dotnet run --project test/任务栏双套色回归/任务栏双套色回归.csproj -c Release  # 30 项断言
-dotnet run --project test/任务栏避让回归/任务栏避让回归.csproj -c Release      # 20 项断言
 dotnet run --project test/多设备键回归/多设备键回归.csproj -c Release          # 80 项断言
 dotnet run --project test/多设备标签回归/多设备标签回归.csproj -c Release      # 365 项断言
 dotnet run --project test/主题跟随回归/主题跟随回归.csproj -c Release          # 28 项断言
@@ -146,11 +143,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
   `TaskbarZOrderGuard.IsLikelyCovered` 对顶层浮层要沿 `GW_HWNDPREV` 扫描整条链（上限 32）：跳过不可见/最小化/本 PID 窗口，面板是置顶窗而上面遇到非置顶窗口即停止；只有**可见、置顶、与面板矩形相交的 shell 宿主**（`Shell_TrayWnd`/`Shell_SecondaryTrayWnd`/`Windows.UI.Core.CoreWindow`/`XamlExplorerHostIslandWindow`/`MultitaskingViewFrame`）才算遮挡，右键菜单（`#32768`）和其它置顶浮窗属于合法在上、不能抬面板压它。WS_CHILD 挤占式保留原来的单兄弟相交判断。前台变化钩子立即 `BeginInvoke(EnsureVisible)` 之外再用一次性 WinForms Timer 在 300ms 后补查一次（Explorer 往往先切前台再把任务栏抬上置顶，立刻查会扑空）；Tick 里的兜底保留。
   浮层位置由 `TaskbarBizHelper.UpdatePlacement` 自己按屏幕算：`alignLeft = _cfg.TaskbarAlignLeft && (sysCentered || _isNativeWin11)`，
   原生结构下不要求系统居中也允许左对齐。**不要试图在原生 Win11 上用 `SetParent` 挂到任务栏**，必然被 XAML 合成层遮住。
-- 开始菜单展开时 Explorer 会把 `Shell_TrayWnd` 抬到更高的 window band（Win11 实测 band 6，普通置顶面板仍在 band 1），
-  整个任务栏矩形内的普通窗口都会被盖住，任何 `WS_EX_TOPMOST`/提权重发 Z 序都无效。`TaskbarBizHelper.UpdatePlacement`
-  调 `NativeMethods.GetWindowBand` 比较两边 band，经纯函数 `src/Core/TaskbarBandPlacement.AvoidOcclusion` 把原生浮层沿屏幕法线
-  移出任务栏矩形（底部向上、顶部向下、左侧向右、右侧向左），band 回落时恢复原位；前台变化时 `TaskbarZOrderGuard` 的回调会
-  立即重落位一次。不要试图改 `SetWindowBand`（普通进程无权限），挤占式（Win10 式）和原生 Win11 的 `SetParent` 也不适用。
 - **子窗口探测不要用 `FindWindowEx`**：ExplorerPatcher 改造过的任务栏里 `FindWindowEx(rebar, 0, "MSTaskSwWClass", null)`
   返回 0（跨进程类名匹配不上），必须用 `TaskbarWinHelper.FindChildByClass()`（`GetWindow(GW_CHILD)` + `GetClassName` + `GW_HWNDNEXT` 深度走查）。
 - 任务栏宽度变更要走稳定化 + **护栏**：`TaskbarForm` 的布局签名需连续 2 tick 稳定才重建；宽度应用统一走
@@ -228,3 +220,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-upstream.ps1 -P
 
 - 网页端圆环比例由 `pct` 直接驱动（`.ring-svg` **不要**再写 `rotate(-90deg)`，SVG path 本身就是 12 点顺时针）；`<path>` 带 `pathLength='100'`，`stroke-dasharray` 写 `pct 100`；0%/100% 用 `butt` 线帽避免圆点残留。
   网页历史折线按**时间窗口**裁剪：`WebUiConfig.ChartWindowMinutes`（默认 5，Normalize 夹 1..120）只画 `[now - 窗口, now]` 内的点，`ChartPoints` 降级为「采样点上限」保护；`chartHistory` 存 `{t,v}`，图例/卡片标注「最近 N 分钟」。深色默认背景为纯黑 `#000000`（`WebUiConfig.Bg`、`WebThemePalette.Palette.Bg`、`WebPageContent` 的 `:root`/`UI_DEFAULTS` 三处必须一致），次要文字 `#a1a1aa`（纯黑上对比度 8.19:1，旧的 `#71717a` 只有 4.35:1 不达标）。
+

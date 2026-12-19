@@ -30,7 +30,6 @@ namespace LiteMonitor.src.UI.Helpers
     {
         private readonly Form _form;
         private readonly TaskbarWinHelper _winHelper;
-        private readonly Action? _onForegroundSettled;
 
         // 本进程 PID：用来忽略「压住面板的其实是自家窗口」的情况。
         // 面板的右键菜单（ToolStripDropDown）、悬浮提示窗、主面板都是本进程的顶层窗口，
@@ -64,11 +63,10 @@ namespace LiteMonitor.src.UI.Helpers
 
         private bool _disposed;
 
-        public TaskbarZOrderGuard(Form form, TaskbarWinHelper winHelper, Action? onForegroundSettled = null)
+        public TaskbarZOrderGuard(Form form, TaskbarWinHelper winHelper)
         {
             _form = form;
             _winHelper = winHelper;
-            _onForegroundSettled = onForegroundSettled;
             _foregroundCallback = OnForegroundChanged;
 
             _recheckTimer = new System.Windows.Forms.Timer { Interval = ForegroundRecheckDelayMs };
@@ -120,7 +118,6 @@ namespace LiteMonitor.src.UI.Helpers
                     {
                         _reassertPending = false;
                         EnsureVisible();
-                        NotifyForegroundSettled();
                     }));
                     // 立刻那一次之外再排一次延迟补查（见 ForegroundRecheckDelayMs 注释）；
                     // 已经在计时中就不重置，避免前台事件连发时把补查一直往后推。
@@ -193,13 +190,7 @@ namespace LiteMonitor.src.UI.Helpers
         {
             _recheckTimer.Stop();
             if (_disposed) return;
-            try { EnsureVisible(); NotifyForegroundSettled(); } catch { }
-        }
-
-        /// <summary>前台变化后让业务层重新落位（开始菜单开合会改变任务栏 band）。</summary>
-        private void NotifyForegroundSettled()
-        {
-            try { _onForegroundSettled?.Invoke(); } catch { }
+            try { EnsureVisible(); } catch { }
         }
 
         /// <summary>
